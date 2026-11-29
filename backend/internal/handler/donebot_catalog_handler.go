@@ -15,6 +15,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/donebotcollab"
 	"github.com/Wei-Shaw/sub2api/internal/donebotmarket"
+	"github.com/Wei-Shaw/sub2api/internal/donebotmcpmarket"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
 	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -46,6 +47,7 @@ func ProvideDoneBotUserHandler(installs *service.DoneBotService, settings servic
 		}
 		h.collab.SetChatStorageDir(chatDir)
 		h.market = donebotmarket.Shared(db, true)
+		h.mcpMarket = donebotmcpmarket.Shared(db, true)
 		if cloud != nil {
 			h.market.SetBalanceInvalidator(cloud.InvalidateUserBalance)
 		}

@@ -182,6 +182,11 @@ func RegisterGatewayRoutes(
 		runtime.GET("/market/creator/daily-summary", h.DoneBot.MarketCreatorDailySummaries)
 		runtime.GET("/market/creator/withdrawals", h.DoneBot.MarketCreatorWithdrawals)
 		runtime.GET("/market/spend-summary", h.DoneBot.MarketSpendSummary)
+		runtime.GET("/mcp-market/categories", h.DoneBot.McpMarketCategories)
+		runtime.GET("/mcp-market/items", h.DoneBot.McpMarketItems)
+		runtime.GET("/mcp-market/items/:slug", h.DoneBot.McpMarketItemDetail)
+		runtime.GET("/mcp-market/items/:slug/bundle", h.DoneBot.McpMarketItemBundle)
+		runtime.POST("/mcp-market/items/:slug/events", h.DoneBot.McpMarketItemEvent)
 	}
 	doneBotGateway.Use(doneBotReasoning, doneBotReceipt, middleware.DoneBotMediaRecoveryMiddleware(h.DoneBot, h.OpenAIGateway))
 	doneBotGateway.GET("/sub2api/billing", h.Gateway.KeyBillingInfo)

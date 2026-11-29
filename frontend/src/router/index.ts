@@ -492,6 +492,18 @@ const routes: RouteRecordRaw[] = [
     meta: { requiresAuth: true, requiresAdmin: true, title: 'Bot 广场管理' }
   },
   {
+    path: '/admin/donebot/mcp-market',
+    name: 'AdminDoneBotMcpMarket',
+    component: () => import('@/views/admin/DoneBotMcpMarketView.vue'),
+    meta: {
+      requiresAuth: true,
+      requiresAdmin: true,
+      title: 'MCP 市场管理',
+      titleKey: 'admin.mcpMarket.title',
+      descriptionKey: 'admin.mcpMarket.description'
+    }
+  },
+  {
     path: '/admin/donebot/templates',
     name: 'AdminDoneBotTemplates',
     redirect: '/admin/donebot/market'

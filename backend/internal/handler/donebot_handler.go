@@ -14,6 +14,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/donebotcollab"
 	"github.com/Wei-Shaw/sub2api/internal/donebotmarket"
+	"github.com/Wei-Shaw/sub2api/internal/donebotmcpmarket"
 	"github.com/Wei-Shaw/sub2api/internal/mobilehub"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
@@ -52,6 +53,7 @@ type DoneBotHandler struct {
 	cloud                      *cloudbilling.Service
 	collab                     *donebotcollab.Service
 	market                     *donebotmarket.Service
+	mcpMarket                  *donebotmcpmarket.Service
 	templates                  *service.DoneBotTemplateService
 	installs                   doneBotClaimer
 	settings                   service.SettingRepository

@@ -851,10 +851,17 @@ const adminNavItems = computed((): NavItem[] => {
   ]
 
   if (appStore.cachedPublicSettings?.donebot_enabled) {
-    baseItems.splice(1, 0, { path: '/admin/donebot', label: 'DoneBot', icon: FolderIcon }, { path: '/admin/donebot/market', label: 'Bot 广场管理', icon: FolderIcon }, {
-      path: '/admin/cloud', label: 'Cloud 管理', icon: ServerIcon, expandOnly: true,
-      children: cloudPages.map(page => ({ path: `/admin/cloud/${page.section}`, label: page.label, icon: ServerIcon }))
-    })
+    baseItems.splice(
+      1,
+      0,
+      { path: '/admin/donebot', label: 'DoneBot', icon: FolderIcon },
+      { path: '/admin/donebot/market', label: 'Bot 广场管理', icon: FolderIcon },
+      { path: '/admin/donebot/mcp-market', label: t('nav.donebotMcpMarket'), icon: MCPIcon },
+      {
+        path: '/admin/cloud', label: 'Cloud 管理', icon: ServerIcon, expandOnly: true,
+        children: cloudPages.map(page => ({ path: `/admin/cloud/${page.section}`, label: page.label, icon: ServerIcon }))
+      }
+    )
   }
   const visible = applyFeatureFlags(baseItems)
 

@@ -55,12 +55,25 @@ func TestDoneBotRoutesInheritAuthAndAdminRevokeStepUp(t *testing.T) {
 		{http.MethodGet, "/api/v1/donebot/market/creator/wallet", http.StatusUnauthorized},
 		{http.MethodPost, "/api/v1/donebot/market/creator/transfer", http.StatusUnauthorized},
 		{http.MethodPost, "/api/v1/donebot/market/creator/withdrawals", http.StatusUnauthorized},
+		{http.MethodGet, "/api/v1/donebot/mcp-market/categories", http.StatusUnauthorized},
+		{http.MethodGet, "/api/v1/donebot/mcp-market/items", http.StatusUnauthorized},
+		{http.MethodGet, "/api/v1/donebot/mcp-market/items/amap-maps", http.StatusUnauthorized},
+		{http.MethodGet, "/api/v1/donebot/mcp-market/items/feishu/bundle", http.StatusUnauthorized},
+		{http.MethodPost, "/api/v1/donebot/mcp-market/items/feishu/events", http.StatusUnauthorized},
 		{http.MethodPut, "/api/v1/admin/donebot/market/settings", http.StatusForbidden},
 		{http.MethodPost, "/api/v1/admin/donebot/market/categories", http.StatusForbidden},
 		{http.MethodPost, "/api/v1/admin/donebot/market/bots/123/review", http.StatusForbidden},
 		{http.MethodPatch, "/api/v1/admin/donebot/market/bots/123/category", http.StatusForbidden},
 		{http.MethodDelete, "/api/v1/admin/donebot/market/bots/123", http.StatusForbidden},
 		{http.MethodPost, "/api/v1/admin/donebot/market/withdrawals/123/process", http.StatusForbidden},
+		{http.MethodPost, "/api/v1/admin/donebot/mcp-market/categories", http.StatusForbidden},
+		{http.MethodPut, "/api/v1/admin/donebot/mcp-market/categories/1", http.StatusForbidden},
+		{http.MethodDelete, "/api/v1/admin/donebot/mcp-market/categories/1", http.StatusForbidden},
+		{http.MethodPost, "/api/v1/admin/donebot/mcp-market/items", http.StatusForbidden},
+		{http.MethodPut, "/api/v1/admin/donebot/mcp-market/items/123", http.StatusForbidden},
+		{http.MethodPut, "/api/v1/admin/donebot/mcp-market/items/123/status", http.StatusForbidden},
+		{http.MethodPost, "/api/v1/admin/donebot/mcp-market/items/123/bundle", http.StatusForbidden},
+		{http.MethodDelete, "/api/v1/admin/donebot/mcp-market/items/123", http.StatusForbidden},
 		{http.MethodPost, "/api/v1/admin/donebot/templates", http.StatusForbidden},
 		{http.MethodPut, "/api/v1/admin/donebot/relay/nodes/relay1", http.StatusForbidden},
 		{http.MethodPut, "/api/v1/admin/donebot/mobile/settings", http.StatusForbidden},
@@ -76,7 +89,7 @@ func TestDoneBotRoutesInheritAuthAndAdminRevokeStepUp(t *testing.T) {
 		r.ServeHTTP(w, httptest.NewRequest(tc.method, tc.path, nil))
 		require.Equal(t, tc.status, w.Code)
 	}
-	require.Equal(t, 12, auditCalls)
+	require.Equal(t, 20, auditCalls)
 	var listPresent bool
 	for _, route := range r.Routes() {
 		if route.Method == http.MethodGet && route.Path == "/api/v1/admin/donebot/installs" {
