@@ -172,7 +172,7 @@ func TestMcpMarketUserAndAdminHTTPEndpoints(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.Code)
 	item := resp["data"].(map[string]any)["item"].(map[string]any)
 	require.Equal(t, "feishu", item["slug"])
-	require.Len(t, item["modes"].([]any), 2)
+	require.Len(t, item["modes"].([]any), 1)
 	_, hasBundleCode := item["bundle_code"]
 	require.False(t, hasBundleCode, "user detail must not inline bundle_code")
 
@@ -184,7 +184,7 @@ func TestMcpMarketUserAndAdminHTTPEndpoints(t *testing.T) {
 	require.Contains(t, bw.Header().Get("Content-Type"), "application/javascript")
 	sha := bw.Header().Get("X-Bundle-Sha256")
 	require.Len(t, sha, 64)
-	require.Equal(t, "1.0.0", bw.Header().Get("X-Bundle-Version"))
+	require.Equal(t, "1.0.1", bw.Header().Get("X-Bundle-Version"))
 	etag := bw.Header().Get("ETag")
 	require.NotEmpty(t, etag)
 

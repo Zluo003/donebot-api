@@ -6,7 +6,7 @@
 import { createInterface } from "node:readline";
 
 const SERVER_NAME = "donebot-feishu-mcp";
-const SERVER_VERSION = "1.0.0";
+const SERVER_VERSION = "1.0.1";
 const DEFAULT_PROTOCOL_VERSION = "2024-11-05";
 const REQUEST_TIMEOUT_MS = 20_000;
 

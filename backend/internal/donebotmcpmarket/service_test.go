@@ -148,20 +148,34 @@ func TestSeedDataIdempotencyAndEmbeddedBundles(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, SourceDoneBot, feishu.SourceType)
 	require.Equal(t, ThresholdL2OAuth, feishu.ThresholdLevel)
-	require.Equal(t, RuntimeDual, feishu.RuntimeType)
+	require.Equal(t, RuntimeManagedBundle, feishu.RuntimeType)
+	require.Equal(t, "1.0.1", feishu.Version)
 	require.True(t, feishu.HasBundle)
-	require.Len(t, feishu.Modes, 2)
+	require.Len(t, feishu.Modes, 1)
 	require.Equal(t, "self-built", feishu.Modes[0].ID)
-	require.Equal(t, "official-remote", feishu.Modes[1].ID)
-	require.Equal(t, "{{FEISHU_MCP_URL}}", feishu.Modes[1].RemoteConfig.URLTemplate)
 	require.Len(t, feishu.Tools, 9)
 
-	feishuBundle, err := svc.GetPublishedBundle(ctx, "feishu", "1.0.0")
+	feishuBundle, err := svc.GetPublishedBundle(ctx, "feishu", "1.0.1")
 	require.NoError(t, err)
 	expectedSHA, expectedSize := ComputeBundleMeta(feishuBundle.Code)
 	require.Equal(t, expectedSHA, feishuBundle.SHA256)
 	require.Equal(t, expectedSize, feishuBundle.Size)
 	require.Equal(t, feishu.BundleSHA256, feishuBundle.SHA256)
+
+	// Simulate an untouched v1.0.0 dual-mode feishu row and verify EnsureSeedData upgrades it to single-mode v1.0.1.
+	_, err = db.ExecContext(ctx, `
+		UPDATE donebot_mcp_market_items
+		SET version = '1.0.0', runtime_type = 'dual', bundle_sha256 = $1
+		WHERE slug = 'feishu'`,
+		legacyBuiltinBundleSHA256["feishu"]["1.0.0"],
+	)
+	require.NoError(t, err)
+	require.NoError(t, svc.EnsureSeedData(ctx))
+	upgradedFeishu, err := svc.GetPublishedItemBySlug(ctx, "feishu")
+	require.NoError(t, err)
+	require.Equal(t, "1.0.1", upgradedFeishu.Version)
+	require.Equal(t, RuntimeManagedBundle, upgradedFeishu.RuntimeType)
+	require.Len(t, upgradedFeishu.Modes, 1)
 
 	// Wrong version must 404
 	_, err = svc.GetPublishedBundle(ctx, "feishu", "9.9.9")

@@ -161,14 +161,14 @@ func BuiltinSeedSpecs() ([]seedItemSpec, error) {
 			Slug:                "feishu",
 			CategorySlug:        "office",
 			Name:                "飞书",
-			Tagline:             "读写云文档、多维表格、发群消息与查日程，支持企业自建长效与官方远程双模式",
-			Description:         "连接飞书开放平台，让你的 Bot 自动读取与创建飞书云文档、维护多维表格台账、查询团队日程并向群聊发送汇报。支持「企业自建应用（托管脚本自动续期 Token，推荐）」与「飞书官方远程链接（免建应用）」双模式。",
+			Tagline:             "读写云文档、多维表格、发群消息与查日程，自动刷新 Token 长期稳定",
+			Description:         "连接飞书开放平台企业自建应用，让你的 Bot 自动读取与创建飞书云文档、维护多维表格台账、查询团队日程并向群聊发送汇报。托管脚本自动换取并续期 tenant_access_token，长期稳定不过期。",
 			IconKey:             "feishu",
 			SourceType:          SourceDoneBot,
 			ThresholdLevel:      ThresholdL2OAuth,
-			ThresholdLabel:      "飞书应用 / 扫码授权",
-			RuntimeType:         RuntimeDual,
-			Version:             "1.0.0",
+			ThresholdLabel:      "飞书自建应用 · 需 App ID / Secret",
+			RuntimeType:         RuntimeManagedBundle,
+			Version:             "1.0.1",
 			SupportsMulti:       false,
 			RequiresIPWhitelist: false,
 			ConsoleURL:          "https://open.feishu.cn/app",
@@ -178,7 +178,6 @@ func BuiltinSeedSpecs() ([]seedItemSpec, error) {
 					Step:        1,
 					Title:       "在飞书开放平台创建企业自建应用",
 					Description: "打开飞书开发者后台，点击「创建企业自建应用」，填写应用名称（如 DoneBot 助手）并进入应用管理页。",
-					Tip:         "若团队管理员已提供飞书官方远程 MCP 链接，可直接跳过前两步并切换为「官方远程链接」模式。",
 					LinkURL:     "https://open.feishu.cn/app",
 					LinkLabel:   "前往飞书开放平台",
 				},
@@ -197,7 +196,7 @@ func BuiltinSeedSpecs() ([]seedItemSpec, error) {
 			Modes: []Mode{
 				{
 					ID:          "self-built",
-					Label:       "企业自建应用（推荐 · 自动刷新 Token）",
+					Label:       "企业自建应用（自动刷新 Token）",
 					Description: "使用 DoneBot 托管脚本自动换取并缓存 tenant_access_token，长期稳定不过期。",
 					Recommended: true,
 					RuntimeType: RuntimeManagedBundle,
@@ -238,29 +237,6 @@ func BuiltinSeedSpecs() ([]seedItemSpec, error) {
 							Required:    false,
 							Secret:      false,
 							Default:     "https://open.feishu.cn",
-						},
-					},
-				},
-				{
-					ID:          "official-remote",
-					Label:       "官方远程链接（免建应用）",
-					Description: "直接连接飞书官方或企业提供的远程 MCP 端点链接，无需自行配置自建应用。",
-					Recommended: false,
-					RuntimeType: RuntimeRemoteHTTP,
-					RemoteConfig: &RemoteConfig{
-						Transport:       "http",
-						URLTemplate:     "{{FEISHU_MCP_URL}}",
-						HeadersTemplate: map[string]string{},
-					},
-					Fields: []Field{
-						{
-							Key:         "FEISHU_MCP_URL",
-							Label:       "飞书远程 MCP 链接",
-							Placeholder: "粘贴完整的 https:// 远程 MCP 地址",
-							HelpText:    "含鉴权参数的专属链接将加密存入保险箱，绝不以明文落盘。",
-							InputType:   "url",
-							Required:    true,
-							Secret:      true,
 						},
 					},
 				},
@@ -391,6 +367,9 @@ func BuiltinSeedSpecs() ([]seedItemSpec, error) {
 // legacyBuiltinBundleSHA256 lists previous untouched builtin seed bundle hashes that may be
 // upgraded in place on startup without overwriting admin-customized items.
 var legacyBuiltinBundleSHA256 = map[string]map[string]string{
+	"feishu": {
+		"1.0.0": "5a306d3576d2d1aa7b1209485abb5db2e0023fa50ced6103febb90bd780883c2",
+	},
 	"miaoshou-erp": {
 		"1.0.0": "d93a354139e1345989343a415d64cdc236694fb1293f4d3caea720d6f477d2d3",
 	},
@@ -503,17 +482,17 @@ func (s *Service) EnsureSeedData(ctx context.Context) error {
 		if legacyVersions, ok := legacyBuiltinBundleSHA256[item.Slug]; ok && bundleSHA != "" {
 			updateSQL := fmt.Sprintf(`
 				UPDATE donebot_mcp_market_items
-				SET tagline = $1, description = $2, threshold_label = $3, version = $4,
-				    requires_ip_whitelist = $5, ip_whitelist_hint = $6,
-				    setup_steps_json = $7%s, modes_json = $8%s, tools_json = $9%s, tags_json = $10%s,
-				    bundle_code = $11, bundle_sha256 = $12, bundle_size = $13, updated_at = $14
-				WHERE slug = $15 AND version = $16 AND bundle_sha256 = $17`, jc, jc, jc, jc)
+				SET tagline = $1, description = $2, threshold_label = $3, runtime_type = $4, version = $5,
+				    requires_ip_whitelist = $6, ip_whitelist_hint = $7,
+				    setup_steps_json = $8%s, modes_json = $9%s, tools_json = $10%s, tags_json = $11%s,
+				    bundle_code = $12, bundle_sha256 = $13, bundle_size = $14, updated_at = $15
+				WHERE slug = $16 AND version = $17 AND bundle_sha256 = $18`, jc, jc, jc, jc)
 			for oldVersion, oldSHA := range legacyVersions {
 				if oldVersion == item.Version || oldSHA == bundleSHA {
 					continue
 				}
 				if _, err := s.db.ExecContext(ctx, updateSQL,
-					item.Tagline, item.Description, item.ThresholdLabel, item.Version,
+					item.Tagline, item.Description, item.ThresholdLabel, item.RuntimeType, item.Version,
 					item.RequiresIPWhitelist, item.IPWhitelistHint,
 					string(stepsJSON), string(modesJSON), string(toolsJSON), string(tagsJSON),
 					bundleCode, bundleSHA, bundleSize, now,
