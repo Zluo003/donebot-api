@@ -172,27 +172,43 @@ func TestSeedDataIdempotencyAndEmbeddedBundles(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, ThresholdL3Business, miaoshou.ThresholdLevel)
 	require.Equal(t, RuntimeManagedBundle, miaoshou.RuntimeType)
+	require.Equal(t, "1.1.0", miaoshou.Version)
 	require.True(t, miaoshou.SupportsMulti)
-	require.True(t, miaoshou.RequiresIPWhitelist)
+	require.False(t, miaoshou.RequiresIPWhitelist)
 	require.Contains(t, miaoshou.IPWhitelistHint, "白名单")
 	require.True(t, miaoshou.HasHighRiskTools)
-	require.Equal(t, 2, miaoshou.HighRiskToolCount)
+	require.Equal(t, 3, miaoshou.HighRiskToolCount)
 	require.Equal(t, RiskL2Funds, miaoshou.MaxRiskLevel)
-	require.Len(t, miaoshou.Tools, 8)
+	require.Len(t, miaoshou.Tools, 17)
+
+	// Simulate an untouched v1.0.0 seed row from v0.4.90 and verify EnsureSeedData upgrades it to 1.1.0.
+	_, err = db.ExecContext(ctx, `
+		UPDATE donebot_mcp_market_items
+		SET version = '1.0.0', requires_ip_whitelist = 1, bundle_sha256 = $1
+		WHERE slug = 'miaoshou-erp'`,
+		legacyBuiltinBundleSHA256["miaoshou-erp"]["1.0.0"],
+	)
+	require.NoError(t, err)
+	require.NoError(t, svc.EnsureSeedData(ctx))
+	upgraded, err := svc.GetPublishedItemBySlug(ctx, "miaoshou-erp")
+	require.NoError(t, err)
+	require.Equal(t, "1.1.0", upgraded.Version)
+	require.False(t, upgraded.RequiresIPWhitelist)
+	require.Len(t, upgraded.Tools, 17)
 
 	// Admin publishes a hotfix version; re-running EnsureSeedData must NOT overwrite it.
 	hotfixCode := "console.error('hotfix');"
 	pubRes, err := svc.PublishBundle(ctx, miaoshou.ID, BundlePublishInput{
-		Version:    "1.0.1",
+		Version:    "1.1.1",
 		BundleCode: hotfixCode,
 	})
 	require.NoError(t, err)
-	require.Equal(t, "1.0.1", pubRes.Version)
+	require.Equal(t, "1.1.1", pubRes.Version)
 
 	require.NoError(t, svc.EnsureSeedData(ctx))
 	afterReseed, err := svc.GetPublishedItemBySlug(ctx, "miaoshou-erp")
 	require.NoError(t, err)
-	require.Equal(t, "1.0.1", afterReseed.Version)
+	require.Equal(t, "1.1.1", afterReseed.Version)
 	require.Equal(t, pubRes.BundleSHA256, afterReseed.BundleSHA256)
 }
 
@@ -549,14 +565,16 @@ func TestFeishuManagedBundleLiveMock(t *testing.T) {
 
 func TestMiaoshouERPManagedBundleLiveMockAndHMACSign(t *testing.T) {
 	const (
-		testAppKey    = "ms_app_key_888"
-		testAppSecret = "ms_super_secret_hmac_key_666"
+		testAppKey    = "ak_test_app_888"
+		testAppSecret = "as_super_secret_hmac_key_666"
 	)
 
 	var verifiedCalls atomic.Int32
+	var probeMode atomic.Int32 // 0: supplier ok, 1: supplier appNoPermission -> fallback package ok, 2: appNotFound
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		require.Equal(t, http.MethodPost, r.Method, "Miaoshou OpenAPI only supports POST")
 		rawBody, err := io.ReadAll(r.Body)
 		require.NoError(t, err)
 
@@ -583,95 +601,154 @@ func TestMiaoshouERPManagedBundleLiveMockAndHMACSign(t *testing.T) {
 		verifiedCalls.Add(1)
 
 		switch r.URL.Path {
-		case "/open/v1/shop/list":
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"code":    0,
-				"success": true,
-				"data":    map[string]any{"list": []map[string]string{{"shopId": "S100", "shopName": "女装总店"}}},
-			})
-		case "/open/v1/order/list":
-			if r.URL.Query().Get("simulate_err") == "1" {
+		case "/open/v1/ewm/supplier/fetch/get_supplier_platform_list":
+			switch probeMode.Load() {
+			case 1:
 				_ = json.NewEncoder(w).Encode(map[string]any{
-					"code":    40301,
-					"success": false,
-					"message": "IP not in whitelist; secret=" + testAppSecret,
+					"result":  "fail",
+					"code":    "appNoPermission",
+					"message": "应用无权限访问该接口",
+					"data":    nil,
+				})
+				return
+			case 2:
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"result":  "fail",
+					"code":    "appNotFound",
+					"message": "应用不存在或已禁用",
+					"data":    nil,
 				})
 				return
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"code":    0,
-				"success": true,
-				"data":    map[string]any{"total": 1, "list": []map[string]string{{"orderId": "ORD-2026001"}}},
+				"result":  "success",
+				"code":    "success",
+				"message": "success",
+				"data":    map[string]any{"supplierPlatformOptions": []map[string]string{{"label": "1688", "value": "1688"}}},
+			})
+		case "/open/v1/product/shop/shop/get_shop_list":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"result":  "success",
+				"code":    "success",
+				"message": "success",
+				"data":    map[string]any{"shopList": []map[string]any{{"shopId": 1001, "platformShopName": "女装总店"}}},
+			})
+		case "/open/v1/order/package/fetch/search_package_list":
+			if r.URL.Query().Get("simulate_err") == "1" {
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"result":  "fail",
+					"code":    "ipNotInWhitelist",
+					"message": "IP 不在白名单中; secret=" + testAppSecret,
+					"data":    nil,
+				})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"result":  "success",
+				"code":    "success",
+				"message": "success",
+				"data":    map[string]any{"orderPackageList": []map[string]any{{"opOrderPackageId": 9001, "appPackageNo": "PKG-2026001"}}},
 			})
 		case "/open/v1/custom/ping":
-			// Empty body GET check
+			// Empty body POST with query string -> verifies path excludes query and empty body is ""
 			require.Empty(t, string(rawBody))
 			require.Equal(t, "1", r.URL.Query().Get("check"))
-			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{"pong": true}})
+			_ = json.NewEncoder(w).Encode(map[string]any{"result": "success", "code": "success", "message": "success", "data": map[string]any{"pong": true}})
 		default:
 			w.WriteHeader(http.StatusNotFound)
-			_ = json.NewEncoder(w).Encode(map[string]any{"code": 404, "message": "unknown path"})
+			_ = json.NewEncoder(w).Encode(map[string]any{"result": "fail", "code": "routeNotFound", "message": "路由不存在", "data": nil})
 		}
 	}))
 	defer srv.Close()
 
+	// 1. Verify init probe with DONEBOT_MCP_VERIFY_ON_INIT=1 (including appNoPermission fallback & appNotFound failure)
+	probeMode.Store(1)
+	probeClient := startMCPBundleProcess(t, "miaoshou-erp-mcp.mjs", []string{
+		"MIAOSHOU_APP_KEY=" + testAppKey,
+		"MIAOSHOU_APP_SECRET=" + testAppSecret,
+		"MIAOSHOU_BASE_URL=" + srv.URL,
+		"DONEBOT_MCP_VERIFY_ON_INIT=1",
+	})
+	probeInit := probeClient.call(t, "initialize", map[string]any{"protocolVersion": "2024-11-05"})
+	require.Nil(t, probeInit["error"], "appNoPermission on supplier probe should fall back to package probe")
+
+	probeMode.Store(2)
+	failProbeClient := startMCPBundleProcess(t, "miaoshou-erp-mcp.mjs", []string{
+		"MIAOSHOU_APP_KEY=" + testAppKey,
+		"MIAOSHOU_APP_SECRET=" + testAppSecret,
+		"MIAOSHOU_BASE_URL=" + srv.URL,
+		"DONEBOT_MCP_VERIFY_ON_INIT=1",
+	})
+	failInit := failProbeClient.call(t, "initialize", map[string]any{"protocolVersion": "2024-11-05"})
+	require.NotNil(t, failInit["error"])
+	require.Contains(t, failInit["error"].(map[string]any)["message"].(string), "appNotFound")
+
+	probeMode.Store(0)
 	client := startMCPBundleProcess(t, "miaoshou-erp-mcp.mjs", []string{
 		"MIAOSHOU_APP_KEY=" + testAppKey,
 		"MIAOSHOU_APP_SECRET=" + testAppSecret,
 		"MIAOSHOU_BASE_URL=" + srv.URL,
 	})
 
-	// 1. initialize + tools/list (all 8 tools)
+	// 2. initialize + tools/list (all 17 tools)
 	initResp := client.call(t, "initialize", map[string]any{"protocolVersion": "2024-11-05"})
 	require.Nil(t, initResp["error"])
 	client.notify(t, "notifications/initialized", nil)
 
 	listResp := client.call(t, "tools/list", nil)
 	tools := listResp["result"].(map[string]any)["tools"].([]any)
-	require.Len(t, tools, 8)
+	require.Len(t, tools, 17)
 
-	// 2. miaoshou_list_shops (JSON body POST signature)
+	// 3. miaoshou_list_shops (official lowercase code:"success" + result:"success")
 	shopResp := client.call(t, "tools/call", map[string]any{
 		"name":      "miaoshou_list_shops",
-		"arguments": map[string]any{"platform": "shopee", "page_no": 1, "page_size": 10},
+		"arguments": map[string]any{"platform": "shopee", "site": "MY", "pageNo": 1, "pageSize": 10},
 	})
 	shopRes := shopResp["result"].(map[string]any)
 	require.False(t, shopRes["isError"].(bool))
 	require.Contains(t, shopRes["content"].([]any)[0].(map[string]any)["text"].(string), "女装总店")
 
-	// 3. miaoshou_call_api with GET + query string + empty body -> verifies path excludes query and empty body is ""
+	// 4. miaoshou_list_packages
+	pkgResp := client.call(t, "tools/call", map[string]any{
+		"name":      "miaoshou_list_packages",
+		"arguments": map[string]any{"page": 1, "pageSize": 10},
+	})
+	pkgRes := pkgResp["result"].(map[string]any)
+	require.False(t, pkgRes["isError"].(bool))
+	require.Contains(t, pkgRes["content"].([]any)[0].(map[string]any)["text"].(string), "PKG-2026001")
+
+	// 5. miaoshou_call_api with query string + empty body -> verifies path excludes query and empty body is ""
 	pingResp := client.call(t, "tools/call", map[string]any{
 		"name": "miaoshou_call_api",
 		"arguments": map[string]any{
-			"method": "GET",
-			"path":   "/open/v1/custom/ping?check=1",
+			"path": "/open/v1/custom/ping?check=1",
 		},
 	})
 	pingRes := pingResp["result"].(map[string]any)
 	require.False(t, pingRes["isError"].(bool))
 	require.Contains(t, pingRes["content"].([]any)[0].(map[string]any)["text"].(string), `"pong": true`)
 
-	// 4. Error response MUST redact appSecret
+	// 6. Error response MUST redact appSecret
 	errResp := client.call(t, "tools/call", map[string]any{
 		"name": "miaoshou_call_api",
 		"arguments": map[string]any{
-			"method": "POST",
-			"path":   "/open/v1/order/list?simulate_err=1",
-			"body":   map[string]any{"pageNo": 1},
+			"path": "/open/v1/order/package/fetch/search_package_list?simulate_err=1",
+			"body": map[string]any{"page": 1, "pageSize": 1},
 		},
 	})
 	errRes := errResp["result"].(map[string]any)
 	require.True(t, errRes["isError"].(bool))
 	errText := errRes["content"].([]any)[0].(map[string]any)["text"].(string)
+	require.Contains(t, errText, "ipNotInWhitelist")
 	require.NotContains(t, errText, testAppSecret)
 	require.Contains(t, errText, "[REDACTED]")
 
-	// 5. SSRF guard rejects non-/open/v1/ paths
+	// 7. SSRF guard rejects non-/open/v1/ paths
 	ssrfResp := client.call(t, "tools/call", map[string]any{
 		"name":      "miaoshou_call_api",
 		"arguments": map[string]any{"path": "/etc/passwd"},
 	})
 	require.True(t, ssrfResp["result"].(map[string]any)["isError"].(bool))
 
-	require.Equal(t, int32(3), verifiedCalls.Load())
+	require.Equal(t, int32(7), verifiedCalls.Load())
 }

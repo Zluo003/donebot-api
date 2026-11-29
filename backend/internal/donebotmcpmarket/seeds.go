@@ -287,32 +287,33 @@ func BuiltinSeedSpecs() ([]seedItemSpec, error) {
 			Slug:                "miaoshou-erp",
 			CategorySlug:        "ecommerce",
 			Name:                "妙手 ERP",
-			Tagline:             "查店铺、拉订单、看采购与回填发货单号，支持多店铺隔离与自动 HMAC 签名",
-			Description:         "专为跨境及国内电商团队打造的妙手 ERP 开放平台连接器。内置妙手官方 HMAC-SHA256 签名逻辑，支持单设备/团队创建多个店铺实例（如女装总店、零食分店）并按 Bot 分别授权，避免跨店串单。",
+			Tagline:             "采集货源、认领发布、拉取订单包裹、1688 采购与包裹发货，支持多店铺隔离与自动 HMAC 签名",
+			Description:         "专为跨境及国内电商团队打造的妙手 ERP 开放平台连接器。严格按妙手官方 OpenAPI 规范实现 HMAC-SHA256 签名，覆盖选品采集、1688 货源查价、公共采集箱认领、订单包裹履约与采购下单全链路；支持多店铺实例按 Bot 分别授权，避免跨店串单。",
 			IconKey:             "miaoshou",
 			SourceType:          SourceDoneBot,
 			ThresholdLevel:      ThresholdL3Business,
-			ThresholdLabel:      "商家开放平台 · 需 AppKey",
+			ThresholdLabel:      "商家开放平台 · 需 App ID / Secret",
 			RuntimeType:         RuntimeManagedBundle,
-			Version:             "1.0.0",
+			Version:             "1.1.0",
 			SupportsMulti:       true,
-			RequiresIPWhitelist: true,
-			IPWhitelistHint:     "妙手开放平台开启 IP 白名单时，请将本机或 DoneBot Cloud 出口公网 IP 添加到妙手后台「系统管理 → 开放平台 → 白名单」。",
+			RequiresIPWhitelist: false,
+			IPWhitelistHint:     "IP 白名单为可选配置（默认不限制任意 IP）。仅当你在妙手后台「系统管理 → 开放平台」手动开启了账户级白名单时，才需要将本机或 DoneBot Cloud 出口 IP 加入白名单。",
 			ConsoleURL:          "https://erp.91miaoshou.com",
 			DocsURL:             "https://openapi-erp.91miaoshou.com",
 			SetupSteps: []SetupStep{
 				{
 					Step:        1,
-					Title:       "登录妙手 ERP 开通开放平台接口",
-					Description: "使用主账号登录妙手 ERP 后台，进入「系统管理 → 开放平台」，开启开放平台并创建应用授权。",
+					Title:       "在妙手后台创建开放平台应用并等待审核通过",
+					Description: "使用主账号登录妙手 ERP，进入「更多 → 系统管理 → 开放平台」，点击「创建应用」勾选需要的商品/订单/采购/仓储权限并提交审核。",
+					Tip:         "应用状态显示为「可用」后才可调用接口；审核中调用会返回 appNotFound。",
 					LinkURL:     "https://erp.91miaoshou.com",
 					LinkLabel:   "前往妙手 ERP 后台",
 				},
 				{
 					Step:        2,
-					Title:       "复制 App Key / App Secret 并核对 IP 白名单",
-					Description: "在开放平台页面复制 App Key 与 App Secret。如开启了 IP 白名单校验，请将本机公网 IP 或 DoneBot Cloud 出口 IP 添加至妙手白名单。",
-					Tip:         "若连通测试提示 IP 不在白名单，请在妙手后台「系统管理 → 开放平台 → 白名单」放行后重试。",
+					Title:       "复制 App ID 与 App Secret 填入下方",
+					Description: "应用审核通过后点击「查看」，复制系统分配的 App ID（接口头对应 x-app-key，形如 ak_xxxx）与 App Secret（形如 as_xxxx）。",
+					Tip:         "IP 白名单为可选项：不配置默认不限制任何 IP；若你开启了账户级白名单，请把当前出口 IP 加入白名单。",
 				},
 				{
 					Step:        3,
@@ -324,15 +325,15 @@ func BuiltinSeedSpecs() ([]seedItemSpec, error) {
 				{
 					ID:          "managed",
 					Label:       "妙手开放平台（HMAC-SHA256 自动签名）",
-					Description: "托管脚本自动按妙手官方规范生成 x-timestamp 与 x-sign，App Secret 全程加密保存于你的保险箱。",
+					Description: "托管脚本自动按妙手官方规范生成 x-timestamp 与 x-sign（全 POST JSON），App Secret 全程加密保存于你的保险箱。",
 					Recommended: true,
 					RuntimeType: RuntimeManagedBundle,
 					Fields: []Field{
 						{
 							Key:         "MIAOSHOU_APP_KEY",
-							Label:       "App Key",
-							Placeholder: "粘贴妙手开放平台 App Key",
-							HelpText:    "在妙手 ERP「系统管理 → 开放平台」获取。",
+							Label:       "App ID / App Key",
+							Placeholder: "粘贴妙手开放平台 App ID（形如 ak_...）",
+							HelpText:    "在妙手 ERP「系统管理 → 开放平台」审核通过后查看，后台显示为 App ID，接口头为 x-app-key。",
 							InputType:   "text",
 							Required:    true,
 							Secret:      false,
@@ -340,7 +341,7 @@ func BuiltinSeedSpecs() ([]seedItemSpec, error) {
 						{
 							Key:         "MIAOSHOU_APP_SECRET",
 							Label:       "App Secret",
-							Placeholder: "粘贴妙手开放平台 App Secret",
+							Placeholder: "粘贴妙手开放平台 App Secret（形如 as_...）",
 							HelpText:    "仅用于本地生成 HMAC-SHA256 签名，加密保存在保险箱中绝不泄露。",
 							InputType:   "password",
 							Required:    true,
@@ -350,7 +351,7 @@ func BuiltinSeedSpecs() ([]seedItemSpec, error) {
 							Key:         "MIAOSHOU_BASE_URL",
 							Label:       "妙手开放平台地址",
 							Placeholder: "https://openapi-erp.91miaoshou.com",
-							HelpText:    "默认指向妙手 ERP 官方开放平台，通常无需改动。",
+							HelpText:    "默认指向妙手 ERP 官方正式域名，通常无需改动。",
 							InputType:   "url",
 							Required:    false,
 							Secret:      false,
@@ -360,16 +361,25 @@ func BuiltinSeedSpecs() ([]seedItemSpec, error) {
 				},
 			},
 			Tools: []Tool{
-				{Name: "miaoshou_list_shops", Title: "查询已授权店铺", Description: "查询妙手 ERP 中已绑定的各平台店铺列表。", RiskLevel: RiskL0Read},
-				{Name: "miaoshou_list_orders", Title: "分页拉取订单", Description: "按店铺、订单状态与下单时间分页查询订单列表。", RiskLevel: RiskL0Read},
-				{Name: "miaoshou_get_order_detail", Title: "查询订单详情", Description: "按订单号查询收货信息、商品 SKU、金额与物流状态。", RiskLevel: RiskL0Read},
-				{Name: "miaoshou_list_products", Title: "查询商品与采集箱", Description: "查询妙手 ERP 店铺商品或采集箱商品列表。", RiskLevel: RiskL0Read},
-				{Name: "miaoshou_list_purchases", Title: "查询采购单", Description: "分页查询采购单状态与到货进度。", RiskLevel: RiskL0Read},
-				{Name: "miaoshou_create_purchase", Title: "创建采购/代发单", Description: "调用 /open/v1/purchase/create 创建采购单或代发单。", RiskLevel: RiskL2Funds, RiskNote: "涉及采购货款资金支出，执行前务必核对供应商、数量与金额。"},
-				{Name: "miaoshou_ship_order", Title: "订单回填快递发货", Description: "调用 /open/v1/order/ship 回填物流公司与运单号并标记发货。", RiskLevel: RiskL1Write, RiskNote: "会直接变更订单履约与平台发货状态。"},
-				{Name: "miaoshou_call_api", Title: "通用妙手开放接口", Description: "自动签名调用任意 /open/v1/* 妙手开放平台接口，快速适配新增能力。", RiskLevel: RiskL2Funds, RiskNote: "通用接口可能触发写入、发货或资金采购操作，请谨慎授权。"},
+				{Name: "miaoshou_list_shops", Title: "查询已授权店铺", Description: "按平台与站点查询妙手 ERP 已授权店铺列表。", RiskLevel: RiskL0Read},
+				{Name: "miaoshou_list_packages", Title: "分页拉取订单包裹", Description: "按平台、店铺、状态与时间分页查询订单包裹、金额与物流单号。", RiskLevel: RiskL0Read},
+				{Name: "miaoshou_get_package_detail", Title: "查询订单包裹详情", Description: "按包裹 ID 查询完整收件人、商品明细、费用与履约状态。", RiskLevel: RiskL0Read},
+				{Name: "miaoshou_get_package_tracking", Title: "查询包裹物流轨迹", Description: "查询指定订单包裹的最新物流跟踪轨迹。", RiskLevel: RiskL0Read},
+				{Name: "miaoshou_list_after_sales", Title: "查询退货退款售后", Description: "分页查询店铺退货退款售后单及退款金额。", RiskLevel: RiskL0Read},
+				{Name: "miaoshou_list_collect_box", Title: "查询公共采集箱", Description: "分页查看公共采集箱中的待认领与已认领商品。", RiskLevel: RiskL0Read},
+				{Name: "miaoshou_list_warehouses", Title: "查询自营仓列表", Description: "查询妙手自营仓库名称、ID 与地址。", RiskLevel: RiskL0Read},
+				{Name: "miaoshou_list_goods_stock", Title: "查询自营仓库存", Description: "查询商品 SKU 的现有库存、可用库存、锁定与在途数量。", RiskLevel: RiskL0Read},
+				{Name: "miaoshou_list_purchases", Title: "查询采购单列表", Description: "查询妙手 ERP 采购单状态、供应商与到货进度。", RiskLevel: RiskL0Read},
+				{Name: "miaoshou_get_1688_skus", Title: "解析 1688 货源 SKU", Description: "按 1688 货源链接获取商品规格、SKU 编码与批发价。", RiskLevel: RiskL0Read},
+				{Name: "miaoshou_collect_from_links", Title: "链接采集到公共采集箱", Description: "将货源链接批量采集至妙手公共采集箱。", RiskLevel: RiskL1Write},
+				{Name: "miaoshou_claim_to_platform", Title: "认领至平台采集箱", Description: "将公共采集箱商品认领到 TK/TEMU/Shopee/OZON/SHEIN 等平台采集箱。", RiskLevel: RiskL1Write},
+				{Name: "miaoshou_apply_tracking_no", Title: "包裹申请运单号", Description: "为指定订单包裹向物流商申请运单号。", RiskLevel: RiskL1Write, RiskNote: "会向物流渠道发起真实运单申请。"},
+				{Name: "miaoshou_ship_packages", Title: "包裹执行发货", Description: "执行包裹发货并同步状态至电商平台。", RiskLevel: RiskL1Write, RiskNote: "会直接变更订单履约与平台发货状态。"},
+				{Name: "miaoshou_create_1688_purchase", Title: "创建 1688 采购单", Description: "创建 1688 采购/代发单据。", RiskLevel: RiskL2Funds, RiskNote: "涉及采购货款资金支出，执行前务必核对货源账号、收件人、SKU 与金额。"},
+				{Name: "miaoshou_order_1688", Title: "向 1688 正式下单", Description: "按采购单 ID 向 1688 发起真实下单。", RiskLevel: RiskL2Funds, RiskNote: "将直接触发 1688 真实采购下单，执行前必须人工确认。"},
+				{Name: "miaoshou_call_api", Title: "通用妙手开放接口", Description: "自动签名 POST 调用妙手文档其余 100+ /open/v1/* 接口（含 AI 白底图、翻译、各平台发布等）。", RiskLevel: RiskL2Funds, RiskNote: "通用接口可能触发写入、发货或资金采购操作，请谨慎授权。"},
 			},
-			Tags:                []string{"电商", "ERP", "订单", "采购", "发货", "多店铺"},
+			Tags:                []string{"电商", "ERP", "订单", "采集", "1688采购", "发货", "多店铺"},
 			RecommendedBotSlugs: []string{"ecommerce-ops", "order-clerk"},
 			BundleFile:          "miaoshou-erp-mcp.mjs",
 			SortOrder:           30,
@@ -378,9 +388,17 @@ func BuiltinSeedSpecs() ([]seedItemSpec, error) {
 	}, nil
 }
 
+// legacyBuiltinBundleSHA256 lists previous untouched builtin seed bundle hashes that may be
+// upgraded in place on startup without overwriting admin-customized items.
+var legacyBuiltinBundleSHA256 = map[string]map[string]string{
+	"miaoshou-erp": {
+		"1.0.0": "d93a354139e1345989343a415d64cdc236694fb1293f4d3caea720d6f477d2d3",
+	},
+}
+
 // EnsureSeedData idempotently seeds default categories and the initial 3 flagship MCP items
 // (Amap, Feishu, Miaoshou ERP) with live-computed SHA256 hashes and sizes.
-// Existing rows (matched by unique slug) are never overwritten so admin edits persist across restarts.
+// Admin-edited rows are preserved; untouched legacy builtin versions are upgraded in place.
 func (s *Service) EnsureSeedData(ctx context.Context) error {
 	if err := s.available(); err != nil {
 		return err
@@ -480,6 +498,30 @@ func (s *Service) EnsureSeedData(ctx context.Context) error {
 			bundleCode, bundleSHA, bundleSize, item.SortOrder, item.Status, now,
 		); err != nil {
 			return fmt.Errorf("seed mcp item %s: %w", item.Slug, err)
+		}
+
+		if legacyVersions, ok := legacyBuiltinBundleSHA256[item.Slug]; ok && bundleSHA != "" {
+			updateSQL := fmt.Sprintf(`
+				UPDATE donebot_mcp_market_items
+				SET tagline = $1, description = $2, threshold_label = $3, version = $4,
+				    requires_ip_whitelist = $5, ip_whitelist_hint = $6,
+				    setup_steps_json = $7%s, modes_json = $8%s, tools_json = $9%s, tags_json = $10%s,
+				    bundle_code = $11, bundle_sha256 = $12, bundle_size = $13, updated_at = $14
+				WHERE slug = $15 AND version = $16 AND bundle_sha256 = $17`, jc, jc, jc, jc)
+			for oldVersion, oldSHA := range legacyVersions {
+				if oldVersion == item.Version || oldSHA == bundleSHA {
+					continue
+				}
+				if _, err := s.db.ExecContext(ctx, updateSQL,
+					item.Tagline, item.Description, item.ThresholdLabel, item.Version,
+					item.RequiresIPWhitelist, item.IPWhitelistHint,
+					string(stepsJSON), string(modesJSON), string(toolsJSON), string(tagsJSON),
+					bundleCode, bundleSHA, bundleSize, now,
+					item.Slug, oldVersion, oldSHA,
+				); err != nil {
+					return fmt.Errorf("upgrade legacy seed mcp item %s: %w", item.Slug, err)
+				}
+			}
 		}
 	}
 
