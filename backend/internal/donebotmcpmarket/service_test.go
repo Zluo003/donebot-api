@@ -20,6 +20,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Wei-Shaw/sub2api/migrations"
 	"github.com/stretchr/testify/require"
@@ -123,8 +124,18 @@ func TestSeedDataIdempotencyAndEmbeddedBundles(t *testing.T) {
 
 	items, total, err := svc.ListItems(ctx, ItemFilter{Page: 1, PageSize: 20}, false)
 	require.NoError(t, err)
-	require.Equal(t, int64(3), total)
-	require.Len(t, items, 3)
+	require.Equal(t, int64(25), total)
+	require.Len(t, items, 20)
+
+	page2Items, page2Total, err := svc.ListItems(ctx, ItemFilter{Page: 2, PageSize: 20}, false)
+	require.NoError(t, err)
+	require.Equal(t, int64(25), page2Total)
+	require.Len(t, page2Items, 5)
+
+	allItems, allTotal, err := svc.ListItems(ctx, ItemFilter{Page: 1, PageSize: 100}, false)
+	require.NoError(t, err)
+	require.Equal(t, int64(25), allTotal)
+	require.Len(t, allItems, 25)
 
 	// Verify Amap
 	amap, err := svc.GetPublishedItemBySlug(ctx, "amap-maps")
@@ -226,6 +237,198 @@ func TestSeedDataIdempotencyAndEmbeddedBundles(t *testing.T) {
 	require.Equal(t, pubRes.BundleSHA256, afterReseed.BundleSHA256)
 }
 
+func TestBuiltinSeedSpecsIntegrityAndProductionUpgrade(t *testing.T) {
+	specs, err := BuiltinSeedSpecs()
+	require.NoError(t, err)
+	require.Len(t, specs, 25)
+
+	validCats := make(map[string]struct{}, len(builtinCategories))
+	for _, cat := range builtinCategories {
+		validCats[cat.Slug] = struct{}{}
+	}
+
+	entries, err := embeddedBundles.ReadDir("bundles")
+	require.NoError(t, err)
+	embeddedFiles := make(map[string]bool)
+	for _, entry := range entries {
+		if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".mjs") {
+			embeddedFiles[entry.Name()] = false
+		}
+	}
+
+	seenSlugs := make(map[string]struct{}, len(specs))
+	seenIDs := make(map[string]struct{}, len(specs))
+	catCounts := make(map[string]int, len(builtinCategories))
+	prevSort := -1
+	remoteCount := 0
+	managedCount := 0
+
+	db := openTestSQLiteDB(t)
+	svc := New(db, true)
+	ctx := context.Background()
+	require.NoError(t, svc.EnsureSeedData(ctx))
+
+	cats, err := svc.ListCategories(ctx, true)
+	require.NoError(t, err)
+	catIDBySlug := make(map[string]int64, len(cats))
+	for _, c := range cats {
+		catIDBySlug[c.Slug] = c.ID
+	}
+
+	for _, spec := range specs {
+		require.True(t, validUUID(spec.ID), "invalid UUID for %s", spec.Slug)
+		require.NotContains(t, seenIDs, spec.ID, "duplicate ID %s", spec.ID)
+		seenIDs[spec.ID] = struct{}{}
+
+		require.True(t, validSlug(spec.Slug), "invalid slug %s", spec.Slug)
+		require.NotContains(t, seenSlugs, spec.Slug, "duplicate slug %s", spec.Slug)
+		seenSlugs[spec.Slug] = struct{}{}
+
+		require.Contains(t, validCats, spec.CategorySlug, "unknown category %s for %s", spec.CategorySlug, spec.Slug)
+		catCounts[spec.CategorySlug]++
+
+		require.Greater(t, spec.SortOrder, prevSort, "sort_order must strictly increase at %s (%d <= %d)", spec.Slug, spec.SortOrder, prevSort)
+		prevSort = spec.SortOrder
+
+		// PostgreSQL VARCHAR column bounds in 292_donebot_mcp_market.sql
+		require.LessOrEqual(t, utf8.RuneCountInString(spec.Slug), 64, "slug too long: %s", spec.Slug)
+		require.LessOrEqual(t, utf8.RuneCountInString(spec.Name), 120, "name too long: %s", spec.Slug)
+		require.LessOrEqual(t, utf8.RuneCountInString(spec.Tagline), 200, "tagline too long: %s", spec.Slug)
+		require.LessOrEqual(t, utf8.RuneCountInString(spec.IconKey), 64, "icon_key too long: %s", spec.Slug)
+		require.LessOrEqual(t, utf8.RuneCountInString(spec.ThresholdLabel), 80, "threshold_label too long: %s", spec.Slug)
+		require.LessOrEqual(t, utf8.RuneCountInString(spec.Version), 32, "version too long: %s", spec.Slug)
+		require.LessOrEqual(t, utf8.RuneCountInString(spec.MinClientVersion), 32, "min_client_version too long: %s", spec.Slug)
+
+		require.Equal(t, StatusPublished, spec.Status, "expected published status for %s", spec.Slug)
+
+		var bundlePtr *string
+		if spec.RuntimeType == RuntimeRemoteHTTP {
+			remoteCount++
+			require.Empty(t, spec.BundleFile, "remote_http item %s should not declare bundle file", spec.Slug)
+		} else {
+			managedCount++
+			require.Equal(t, RuntimeManagedBundle, spec.RuntimeType, "unexpected runtime_type for %s", spec.Slug)
+			require.NotEmpty(t, spec.BundleFile, "managed_bundle item %s missing bundle file", spec.Slug)
+			_, exists := embeddedFiles[spec.BundleFile]
+			require.True(t, exists, "bundle file %s for %s not embedded", spec.BundleFile, spec.Slug)
+			embeddedFiles[spec.BundleFile] = true
+
+			code, err := readEmbeddedBundle(spec.BundleFile)
+			require.NoError(t, err)
+			sha, size := ComputeBundleMeta(code)
+			require.Len(t, sha, 64)
+			require.Greater(t, size, int64(0))
+			require.LessOrEqual(t, size, int64(MaxBundleBytes))
+			bundlePtr = &code
+		}
+
+		// Ensure every seed passes admin SaveItemInput validation.
+		_, err := svc.validateSaveItemInput(ctx, SaveItemInput{
+			Slug:                spec.Slug,
+			CategoryID:          catIDBySlug[spec.CategorySlug],
+			Name:                spec.Name,
+			Tagline:             spec.Tagline,
+			Description:         spec.Description,
+			IconKey:             spec.IconKey,
+			SourceType:          spec.SourceType,
+			ThresholdLevel:      spec.ThresholdLevel,
+			ThresholdLabel:      spec.ThresholdLabel,
+			RuntimeType:         spec.RuntimeType,
+			Version:             spec.Version,
+			MinClientVersion:    spec.MinClientVersion,
+			SupportsMulti:       spec.SupportsMulti,
+			RequiresIPWhitelist: spec.RequiresIPWhitelist,
+			IPWhitelistHint:     spec.IPWhitelistHint,
+			ConsoleURL:          spec.ConsoleURL,
+			DocsURL:             spec.DocsURL,
+			SetupSteps:          spec.SetupSteps,
+			Modes:               spec.Modes,
+			Tools:               spec.Tools,
+			Tags:                spec.Tags,
+			RecommendedBotSlugs: spec.RecommendedBotSlugs,
+			BundleCode:          bundlePtr,
+			SortOrder:           spec.SortOrder,
+			Status:              spec.Status,
+		}, "")
+		require.NoError(t, err, "validateSaveItemInput failed for %s", spec.Slug)
+
+		// Ensure JSON columns were persisted as JSON arrays (never "null").
+		var stepsJSON, modesJSON, toolsJSON, tagsJSON, recBotsJSON string
+		err = db.QueryRowContext(ctx, `
+			SELECT setup_steps_json, modes_json, tools_json, tags_json, recommended_bot_slugs_json
+			FROM donebot_mcp_market_items WHERE slug = $1`, spec.Slug,
+		).Scan(&stepsJSON, &modesJSON, &toolsJSON, &tagsJSON, &recBotsJSON)
+		require.NoError(t, err, "seeded item missing in db: %s", spec.Slug)
+		for col, raw := range map[string]string{
+			"setup_steps_json":           stepsJSON,
+			"modes_json":                 modesJSON,
+			"tools_json":                 toolsJSON,
+			"tags_json":                  tagsJSON,
+			"recommended_bot_slugs_json": recBotsJSON,
+		} {
+			require.True(t, strings.HasPrefix(strings.TrimSpace(raw), "["), "column %s for %s must be JSON array, got %q", col, spec.Slug, raw)
+		}
+	}
+
+	require.Equal(t, 4, remoteCount)
+	require.Equal(t, 21, managedCount)
+	for file, referenced := range embeddedFiles {
+		require.True(t, referenced, "unreferenced embedded bundle file: %s", file)
+	}
+	require.Equal(t, map[string]int{
+		"travel":    4,
+		"office":    3,
+		"ecommerce": 1,
+		"life":      4,
+		"learning":  6,
+		"media":     4,
+		"finance":   2,
+		"devops":    1,
+	}, catCounts)
+
+	// Simulate an existing production database that previously only had the original 3 items,
+	// with admin edits on existing items; EnsureSeedData must insert only the 22 new items
+	// and leave admin customizations untouched.
+	_, err = db.ExecContext(ctx, `DELETE FROM donebot_mcp_market_items WHERE slug NOT IN ('amap-maps', 'feishu', 'miaoshou-erp')`)
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, `UPDATE donebot_mcp_market_items SET tagline = '管理员自定义高德简介', sort_order = 5 WHERE slug = 'amap-maps'`)
+	require.NoError(t, err)
+	feishuBefore, err := svc.GetAdminItem(ctx, "feishu")
+	require.NoError(t, err)
+	customFeishu, err := svc.PublishBundle(ctx, feishuBefore.ID, BundlePublishInput{
+		Version:    "1.9.0",
+		BundleCode: "console.error('admin-custom-feishu');\n",
+	})
+	require.NoError(t, err)
+
+	_, totalBefore, err := svc.ListItems(ctx, ItemFilter{Page: 1, PageSize: 100}, true)
+	require.NoError(t, err)
+	require.Equal(t, int64(3), totalBefore)
+
+	require.NoError(t, svc.EnsureSeedData(ctx))
+
+	itemsAfter, totalAfter, err := svc.ListItems(ctx, ItemFilter{Page: 1, PageSize: 100}, true)
+	require.NoError(t, err)
+	require.Equal(t, int64(25), totalAfter)
+	require.Len(t, itemsAfter, 25)
+
+	amapAfter, err := svc.GetPublishedItemBySlug(ctx, "amap-maps")
+	require.NoError(t, err)
+	require.Equal(t, "管理员自定义高德简介", amapAfter.Tagline)
+	require.Equal(t, 5, amapAfter.SortOrder)
+
+	feishuAfter, err := svc.GetAdminItem(ctx, "feishu")
+	require.NoError(t, err)
+	require.Equal(t, "1.9.0", feishuAfter.Version)
+	require.Equal(t, customFeishu.BundleSHA256, feishuAfter.BundleSHA256)
+
+	// Re-running EnsureSeedData again remains completely idempotent.
+	require.NoError(t, svc.EnsureSeedData(ctx))
+	_, totalReSeed, err := svc.ListItems(ctx, ItemFilter{Page: 1, PageSize: 100}, true)
+	require.NoError(t, err)
+	require.Equal(t, int64(25), totalReSeed)
+}
+
 func TestFilteringEventsAndAdminCRUD(t *testing.T) {
 	db := openTestSQLiteDB(t)
 	svc := New(db, true)
@@ -248,8 +451,8 @@ func TestFilteringEventsAndAdminCRUD(t *testing.T) {
 
 	summary, err := svc.AdminSummary(ctx)
 	require.NoError(t, err)
-	require.Equal(t, int64(3), summary.TotalItems)
-	require.Equal(t, int64(3), summary.PublishedItems)
+	require.Equal(t, int64(25), summary.TotalItems)
+	require.Equal(t, int64(25), summary.PublishedItems)
 	require.Equal(t, int64(8), summary.TotalCategories)
 	require.Equal(t, int64(1), summary.TotalInstalls)
 	require.Equal(t, int64(2), summary.TotalProbeOK)

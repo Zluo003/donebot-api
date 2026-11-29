@@ -160,12 +160,39 @@ func TestMcpMarketUserAndAdminHTTPEndpoints(t *testing.T) {
 	cats := resp["data"].(map[string]any)["categories"].([]any)
 	require.Len(t, cats, 8)
 
-	// 2. User items + detail
+	// 2. User items pagination + category filter + detail
+	w, resp = doJSONReq(t, r, http.MethodGet, "/api/v1/donebot/mcp-market/items", nil)
+	require.Equal(t, http.StatusOK, w.Code)
+	allData := resp["data"].(map[string]any)
+	require.Equal(t, float64(25), allData["total"])
+	require.Equal(t, float64(1), allData["page"])
+	require.Equal(t, float64(20), allData["page_size"])
+	require.Len(t, allData["items"].([]any), 20)
+
+	w, resp = doJSONReq(t, r, http.MethodGet, "/api/v1/donebot/mcp-market/items?page=2&page_size=20", nil)
+	require.Equal(t, http.StatusOK, w.Code)
+	page2Data := resp["data"].(map[string]any)
+	require.Equal(t, float64(25), page2Data["total"])
+	require.Len(t, page2Data["items"].([]any), 5)
+
+	w, resp = doJSONReq(t, r, http.MethodGet, "/api/v1/donebot/mcp-market/items?page=1&page_size=100", nil)
+	require.Equal(t, http.StatusOK, w.Code)
+	fullData := resp["data"].(map[string]any)
+	require.Equal(t, float64(25), fullData["total"])
+	require.Len(t, fullData["items"].([]any), 25)
+
+	w, resp = doJSONReq(t, r, http.MethodGet, "/api/v1/donebot/mcp-market/items?page=3&page_size=12", nil)
+	require.Equal(t, http.StatusOK, w.Code)
+	clientPage3 := resp["data"].(map[string]any)
+	require.Equal(t, float64(25), clientPage3["total"])
+	require.Len(t, clientPage3["items"].([]any), 1)
+
 	w, resp = doJSONReq(t, r, http.MethodGet, "/api/v1/donebot/mcp-market/items?category=office", nil)
 	require.Equal(t, http.StatusOK, w.Code)
 	data := resp["data"].(map[string]any)
-	require.Equal(t, float64(1), data["total"])
+	require.Equal(t, float64(3), data["total"])
 	items := data["items"].([]any)
+	require.Len(t, items, 3)
 	require.Equal(t, "feishu", items[0].(map[string]any)["slug"])
 
 	w, resp = doJSONReq(t, r, http.MethodGet, "/api/v1/donebot/mcp-market/items/feishu", nil)
@@ -208,7 +235,7 @@ func TestMcpMarketUserAndAdminHTTPEndpoints(t *testing.T) {
 	w, resp = doJSONReq(t, r, http.MethodGet, "/api/v1/admin/donebot/mcp-market/summary", nil)
 	require.Equal(t, http.StatusOK, w.Code)
 	summary := resp["data"].(map[string]any)
-	require.Equal(t, float64(3), summary["total_items"])
+	require.Equal(t, float64(25), summary["total_items"])
 	require.Equal(t, float64(1), summary["total_installs"])
 	require.Equal(t, float64(100), summary["probe_success_rate"])
 

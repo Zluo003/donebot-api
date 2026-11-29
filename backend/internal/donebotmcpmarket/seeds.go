@@ -72,10 +72,10 @@ func readEmbeddedBundle(filename string) (string, error) {
 	return string(raw), nil
 }
 
-// BuiltinSeedSpecs returns the initial curated Chinese MCP market items with
+// BuiltinSeedSpecs returns all 25 curated Chinese MCP market items with
 // embedded bundle code, freshly calculated SHA256, and byte size.
 func BuiltinSeedSpecs() ([]seedItemSpec, error) {
-	return []seedItemSpec{
+	specs := []seedItemSpec{
 		{
 			ID:                  uuid.NewSHA1(uuid.NameSpaceURL, []byte("donebot:mcp-market:amap-maps")).String(),
 			Slug:                "amap-maps",
@@ -361,7 +361,12 @@ func BuiltinSeedSpecs() ([]seedItemSpec, error) {
 			SortOrder:           30,
 			Status:              StatusPublished,
 		},
-	}, nil
+	}
+	specs = append(specs, travelLifeSeedSpecs()...)
+	specs = append(specs, notifySearchSeedSpecs()...)
+	specs = append(specs, financeKBSeedSpecs()...)
+	specs = append(specs, learnDevSeedSpecs()...)
+	return specs, nil
 }
 
 // legacyBuiltinBundleSHA256 lists previous untouched builtin seed bundle hashes that may be
@@ -375,8 +380,8 @@ var legacyBuiltinBundleSHA256 = map[string]map[string]string{
 	},
 }
 
-// EnsureSeedData idempotently seeds default categories and the initial 3 flagship MCP items
-// (Amap, Feishu, Miaoshou ERP) with live-computed SHA256 hashes and sizes.
+// EnsureSeedData idempotently seeds default categories and all 25 builtin curated MCP items
+// with live-computed SHA256 hashes and sizes.
 // Admin-edited rows are preserved; untouched legacy builtin versions are upgraded in place.
 func (s *Service) EnsureSeedData(ctx context.Context) error {
 	if err := s.available(); err != nil {
