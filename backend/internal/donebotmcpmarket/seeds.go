@@ -28,6 +28,7 @@ var builtinCategories = []seedCategory{
 	{Slug: "life", Name: "生活服务", Description: "出行票务、快递查询、本地生活与日常工具", IconKey: "sparkles", SortOrder: 40},
 	{Slug: "learning", Name: "学习与笔记", Description: "知识库、笔记整理、文献检索与效率管理", IconKey: "book-open", SortOrder: 50},
 	{Slug: "media", Name: "自媒体与内容", Description: "内容发布、热点追踪、图文素材与社媒运营", IconKey: "megaphone", SortOrder: 60},
+	{Slug: "creative", Name: "创意与影视", Description: "AI画布创作、剪映草稿、达芬奇调色与Blender 3D建模渲染", IconKey: "clapperboard", SortOrder: 65},
 	{Slug: "finance", Name: "金融与查企", Description: "工商查企、财务记账、汇率行情与合规查询", IconKey: "landmark", SortOrder: 70},
 	{Slug: "devops", Name: "开发与运维", Description: "代码托管、云资源监控、接口调试与研发工具", IconKey: "terminal", SortOrder: 80},
 }
@@ -367,6 +368,7 @@ func BuiltinSeedSpecs() ([]seedItemSpec, error) {
 	specs = append(specs, financeKBSeedSpecs()...)
 	specs = append(specs, learnDevSeedSpecs()...)
 	specs = append(specs, commerceIoTSeedSpecs()...)
+	specs = append(specs, creativeSeedSpecs()...)
 	return specs, nil
 }
 
