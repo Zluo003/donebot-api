@@ -124,18 +124,18 @@ func TestSeedDataIdempotencyAndEmbeddedBundles(t *testing.T) {
 
 	items, total, err := svc.ListItems(ctx, ItemFilter{Page: 1, PageSize: 20}, false)
 	require.NoError(t, err)
-	require.Equal(t, int64(25), total)
+	require.Equal(t, int64(27), total)
 	require.Len(t, items, 20)
 
 	page2Items, page2Total, err := svc.ListItems(ctx, ItemFilter{Page: 2, PageSize: 20}, false)
 	require.NoError(t, err)
-	require.Equal(t, int64(25), page2Total)
-	require.Len(t, page2Items, 5)
+	require.Equal(t, int64(27), page2Total)
+	require.Len(t, page2Items, 7)
 
 	allItems, allTotal, err := svc.ListItems(ctx, ItemFilter{Page: 1, PageSize: 100}, false)
 	require.NoError(t, err)
-	require.Equal(t, int64(25), allTotal)
-	require.Len(t, allItems, 25)
+	require.Equal(t, int64(27), allTotal)
+	require.Len(t, allItems, 27)
 
 	// Verify Amap
 	amap, err := svc.GetPublishedItemBySlug(ctx, "amap-maps")
@@ -240,7 +240,7 @@ func TestSeedDataIdempotencyAndEmbeddedBundles(t *testing.T) {
 func TestBuiltinSeedSpecsIntegrityAndProductionUpgrade(t *testing.T) {
 	specs, err := BuiltinSeedSpecs()
 	require.NoError(t, err)
-	require.Len(t, specs, 25)
+	require.Len(t, specs, 27)
 
 	validCats := make(map[string]struct{}, len(builtinCategories))
 	for _, cat := range builtinCategories {
@@ -371,15 +371,15 @@ func TestBuiltinSeedSpecsIntegrityAndProductionUpgrade(t *testing.T) {
 	}
 
 	require.Equal(t, 4, remoteCount)
-	require.Equal(t, 21, managedCount)
+	require.Equal(t, 23, managedCount)
 	for file, referenced := range embeddedFiles {
 		require.True(t, referenced, "unreferenced embedded bundle file: %s", file)
 	}
 	require.Equal(t, map[string]int{
 		"travel":    4,
 		"office":    3,
-		"ecommerce": 1,
-		"life":      4,
+		"ecommerce": 2,
+		"life":      5,
 		"learning":  6,
 		"media":     4,
 		"finance":   2,
@@ -409,8 +409,8 @@ func TestBuiltinSeedSpecsIntegrityAndProductionUpgrade(t *testing.T) {
 
 	itemsAfter, totalAfter, err := svc.ListItems(ctx, ItemFilter{Page: 1, PageSize: 100}, true)
 	require.NoError(t, err)
-	require.Equal(t, int64(25), totalAfter)
-	require.Len(t, itemsAfter, 25)
+	require.Equal(t, int64(27), totalAfter)
+	require.Len(t, itemsAfter, 27)
 
 	amapAfter, err := svc.GetPublishedItemBySlug(ctx, "amap-maps")
 	require.NoError(t, err)
@@ -426,7 +426,7 @@ func TestBuiltinSeedSpecsIntegrityAndProductionUpgrade(t *testing.T) {
 	require.NoError(t, svc.EnsureSeedData(ctx))
 	_, totalReSeed, err := svc.ListItems(ctx, ItemFilter{Page: 1, PageSize: 100}, true)
 	require.NoError(t, err)
-	require.Equal(t, int64(25), totalReSeed)
+	require.Equal(t, int64(27), totalReSeed)
 }
 
 func TestFilteringEventsAndAdminCRUD(t *testing.T) {
@@ -451,8 +451,8 @@ func TestFilteringEventsAndAdminCRUD(t *testing.T) {
 
 	summary, err := svc.AdminSummary(ctx)
 	require.NoError(t, err)
-	require.Equal(t, int64(25), summary.TotalItems)
-	require.Equal(t, int64(25), summary.PublishedItems)
+	require.Equal(t, int64(27), summary.TotalItems)
+	require.Equal(t, int64(27), summary.PublishedItems)
 	require.Equal(t, int64(8), summary.TotalCategories)
 	require.Equal(t, int64(1), summary.TotalInstalls)
 	require.Equal(t, int64(2), summary.TotalProbeOK)

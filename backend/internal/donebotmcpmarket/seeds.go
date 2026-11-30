@@ -366,6 +366,7 @@ func BuiltinSeedSpecs() ([]seedItemSpec, error) {
 	specs = append(specs, notifySearchSeedSpecs()...)
 	specs = append(specs, financeKBSeedSpecs()...)
 	specs = append(specs, learnDevSeedSpecs()...)
+	specs = append(specs, commerceIoTSeedSpecs()...)
 	return specs, nil
 }
 
