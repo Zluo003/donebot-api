@@ -1,7 +1,10 @@
 package handler
 
 import (
+	"errors"
 	"strconv"
+	"strings"
+	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/donebotmarket"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
@@ -233,6 +236,39 @@ func (h *DoneBotHandler) MarketCreatorWithdrawRequest(c *gin.Context) {
 	response.Success(c, rec)
 }
 
+func parseSpendRangeQuery(startRaw, endRaw string) (time.Time, time.Time, bool, error) {
+	startTrim := strings.TrimSpace(startRaw)
+	endTrim := strings.TrimSpace(endRaw)
+	if startTrim == "" && endTrim == "" {
+		return time.Time{}, time.Time{}, false, nil
+	}
+	if startTrim == "" || endTrim == "" {
+		return time.Time{}, time.Time{}, false, errors.New("start and end must both be provided")
+	}
+	parseTS := func(raw string) (time.Time, error) {
+		if ts, err := time.Parse(time.RFC3339Nano, raw); err == nil {
+			return ts.UTC(), nil
+		}
+		ts, err := time.Parse(time.RFC3339, raw)
+		if err != nil {
+			return time.Time{}, err
+		}
+		return ts.UTC(), nil
+	}
+	start, err := parseTS(startTrim)
+	if err != nil {
+		return time.Time{}, time.Time{}, false, err
+	}
+	end, err := parseTS(endTrim)
+	if err != nil {
+		return time.Time{}, time.Time{}, false, err
+	}
+	if end.Before(start) || end.Sub(start) > 366*24*time.Hour {
+		return time.Time{}, time.Time{}, false, errors.New("invalid spend range")
+	}
+	return start, end, true, nil
+}
+
 func (h *DoneBotHandler) MarketSpendSummary(c *gin.Context) {
 	svc, userID, ok := h.marketActor(c)
 	if !ok {
@@ -244,7 +280,20 @@ func (h *DoneBotHandler) MarketSpendSummary(c *gin.Context) {
 			days = parsed
 		}
 	}
-	summary, err := svc.GetUserBotSpendSummary(c.Request.Context(), userID, days)
+	start, end, hasRange, rangeErr := parseSpendRangeQuery(c.Query("start"), c.Query("end"))
+	if rangeErr != nil {
+		response.BadRequest(c, "时间范围参数无效")
+		return
+	}
+	var (
+		summary *donebotmarket.BotSpendSummary
+		err     error
+	)
+	if hasRange {
+		summary, err = svc.GetUserBotSpendSummaryRange(c.Request.Context(), userID, start, end, days)
+	} else {
+		summary, err = svc.GetUserBotSpendSummary(c.Request.Context(), userID, days)
+	}
 	if response.ErrorFrom(c, err) {
 		return
 	}

@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -29,5 +30,33 @@ func TestDoneBotBillingErrorsPreserveProtocolAndRateLimits(t *testing.T) {
 				require.Positive(t, retry)
 			}
 		}
+	}
+}
+
+func TestParseSpendRangeQuery(t *testing.T) {
+	_, _, hasRange, err := parseSpendRangeQuery("", "")
+	require.NoError(t, err)
+	require.False(t, hasRange)
+
+	start, end, hasRange, err := parseSpendRangeQuery("2026-11-30T16:00:00.000Z", "2026-12-01T15:59:59.999Z")
+	require.NoError(t, err)
+	require.True(t, hasRange)
+	require.Equal(t, time.Date(2026, 11, 30, 16, 0, 0, 0, time.UTC), start)
+	require.Equal(t, time.Date(2026, 12, 1, 15, 59, 59, 999_000_000, time.UTC), end)
+
+	lastStart, lastEnd, hasRange, err := parseSpendRangeQuery("2026-10-31T16:00:00Z", "2026-11-30T15:59:59Z")
+	require.NoError(t, err)
+	require.True(t, hasRange)
+	require.True(t, lastEnd.After(lastStart))
+
+	for _, tc := range [][2]string{
+		{"2026-12-01T00:00:00Z", ""},
+		{"", "2026-12-01T00:00:00Z"},
+		{"not-a-time", "2026-12-01T00:00:00Z"},
+		{"2026-12-02T00:00:00Z", "2026-12-01T00:00:00Z"},
+		{"2025-01-01T00:00:00Z", "2026-12-01T00:00:00Z"},
+	} {
+		_, _, _, err = parseSpendRangeQuery(tc[0], tc[1])
+		require.Error(t, err, "expected error for %v", tc)
 	}
 }

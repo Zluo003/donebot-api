@@ -325,20 +325,67 @@ func (s *Service) GetUserBotSpendSummary(ctx context.Context, userID int64, days
 		days = 365
 	}
 	since := time.Now().UTC().Add(-time.Duration(days) * 24 * time.Hour)
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT bot_id,
-		       COALESCE(SUM(cost_amount), 0) AS total_cost,
-		       COALESCE(SUM(cost_amount) FILTER (WHERE category = 'llm'), 0) AS llm_cost,
-		       COALESCE(SUM(cost_amount) FILTER (WHERE category = 'image'), 0) AS image_cost,
-		       COALESCE(SUM(cost_amount) FILTER (WHERE category = 'video'), 0) AS video_cost,
-		       COALESCE(SUM(cost_amount) FILTER (WHERE category = 'music'), 0) AS music_cost,
-		       COUNT(*) AS event_count,
-		       MAX(created_at) AS last_used_at
-		FROM donebot_bot_spend_events
-		WHERE user_id = $1 AND created_at >= $2
-		GROUP BY bot_id
-		ORDER BY total_cost DESC, last_used_at DESC
-		LIMIT 200`, userID, since)
+	return s.queryUserBotSpendSummary(ctx, userID, since, nil, days)
+}
+
+// GetUserBotSpendSummaryRange returns real 4-category spend per bot within an exact UTC [start, end] window.
+func (s *Service) GetUserBotSpendSummaryRange(ctx context.Context, userID int64, start, end time.Time, fallbackDays int) (*BotSpendSummary, error) {
+	if err := s.available(); err != nil {
+		return nil, err
+	}
+	startUTC := start.UTC()
+	endUTC := end.UTC()
+	if endUTC.Before(startUTC) || endUTC.Sub(startUTC) > 366*24*time.Hour {
+		return nil, infraerrors.BadRequest("INVALID_TIME_RANGE", "时间范围无效，起止跨度不能超过 366 天。")
+	}
+	if fallbackDays <= 0 {
+		fallbackDays = int(math.Ceil(endUTC.Sub(startUTC).Hours() / 24))
+		if fallbackDays <= 0 {
+			fallbackDays = 1
+		}
+	}
+	if fallbackDays > 365 {
+		fallbackDays = 365
+	}
+	return s.queryUserBotSpendSummary(ctx, userID, startUTC, &endUTC, fallbackDays)
+}
+
+func (s *Service) queryUserBotSpendSummary(ctx context.Context, userID int64, start time.Time, end *time.Time, days int) (*BotSpendSummary, error) {
+	var (
+		rows *sql.Rows
+		err  error
+	)
+	if end != nil {
+		rows, err = s.db.QueryContext(ctx, `
+			SELECT bot_id,
+			       COALESCE(SUM(cost_amount), 0) AS total_cost,
+			       COALESCE(SUM(cost_amount) FILTER (WHERE category = 'llm'), 0) AS llm_cost,
+			       COALESCE(SUM(cost_amount) FILTER (WHERE category = 'image'), 0) AS image_cost,
+			       COALESCE(SUM(cost_amount) FILTER (WHERE category = 'video'), 0) AS video_cost,
+			       COALESCE(SUM(cost_amount) FILTER (WHERE category = 'music'), 0) AS music_cost,
+			       COUNT(*) AS event_count,
+			       MAX(created_at) AS last_used_at
+			FROM donebot_bot_spend_events
+			WHERE user_id = $1 AND created_at >= $2 AND created_at <= $3
+			GROUP BY bot_id
+			ORDER BY total_cost DESC, last_used_at DESC
+			LIMIT 200`, userID, start, *end)
+	} else {
+		rows, err = s.db.QueryContext(ctx, `
+			SELECT bot_id,
+			       COALESCE(SUM(cost_amount), 0) AS total_cost,
+			       COALESCE(SUM(cost_amount) FILTER (WHERE category = 'llm'), 0) AS llm_cost,
+			       COALESCE(SUM(cost_amount) FILTER (WHERE category = 'image'), 0) AS image_cost,
+			       COALESCE(SUM(cost_amount) FILTER (WHERE category = 'video'), 0) AS video_cost,
+			       COALESCE(SUM(cost_amount) FILTER (WHERE category = 'music'), 0) AS music_cost,
+			       COUNT(*) AS event_count,
+			       MAX(created_at) AS last_used_at
+			FROM donebot_bot_spend_events
+			WHERE user_id = $1 AND created_at >= $2
+			GROUP BY bot_id
+			ORDER BY total_cost DESC, last_used_at DESC
+			LIMIT 200`, userID, start)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -347,6 +394,12 @@ func (s *Service) GetUserBotSpendSummary(ctx context.Context, userID int64, days
 	summary := &BotSpendSummary{
 		Days: days,
 		Bots: make([]BotSpendRow, 0),
+	}
+	if end != nil {
+		startCopy := start
+		endCopy := *end
+		summary.StartTime = &startCopy
+		summary.EndTime = &endCopy
 	}
 	for rows.Next() {
 		var row BotSpendRow

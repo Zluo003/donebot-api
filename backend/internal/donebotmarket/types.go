@@ -175,6 +175,8 @@ type BotSpendRow struct {
 
 type BotSpendSummary struct {
 	Days      int           `json:"days"`
+	StartTime *time.Time    `json:"start_time,omitempty"`
+	EndTime   *time.Time    `json:"end_time,omitempty"`
 	TotalCost float64       `json:"total_cost"`
 	LLMCost   float64       `json:"llm_cost"`
 	ImageCost float64       `json:"image_cost"`
