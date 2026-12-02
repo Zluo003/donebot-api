@@ -14,7 +14,7 @@
       </div>
       <p v-if="account" class="input-hint">{{ t('admin.accounts.videoAccount.providerLocked') }}</p>
       <div id="video-provider-panel" role="tabpanel" :aria-labelledby="`video-provider-${form.provider}`" class="space-y-5">
-        <p class="text-sm text-gray-500 dark:text-gray-400">{{ t(form.provider === 'muse' ? 'admin.accounts.videoAccount.museDescription' : 'admin.accounts.videoAccount.description') }}</p>
+        <p class="text-sm text-gray-500 dark:text-gray-400">{{ t(form.provider === 'muse' ? 'admin.accounts.videoAccount.museDescription' : form.provider === 'magi' ? 'admin.accounts.videoAccount.magiDescription' : 'admin.accounts.videoAccount.description') }}</p>
         <div>
           <label for="video-account-name" class="input-label">{{ t('admin.accounts.accountName') }}</label>
           <input id="video-account-name" v-model="form.name" class="input" required data-testid="video-name" />
@@ -34,7 +34,7 @@
         </div>
         <fieldset>
           <legend class="input-label">{{ t('admin.accounts.videoAccount.models') }}</legend>
-          <p class="input-hint mb-3">{{ t(form.provider === 'muse' ? 'admin.accounts.videoAccount.museMappingHint' : 'admin.accounts.videoAccount.mappingHint') }}</p>
+          <p class="input-hint mb-3">{{ t(form.provider === 'muse' ? 'admin.accounts.videoAccount.museMappingHint' : form.provider === 'magi' ? 'admin.accounts.videoAccount.magiMappingHint' : 'admin.accounts.videoAccount.mappingHint') }}</p>
           <div class="space-y-3">
             <div v-for="(mapping, index) in form.modelMappings" :key="index" class="min-w-0 space-y-3 rounded-lg border border-gray-200 p-3 dark:border-dark-600">
               <div class="flex items-center justify-between gap-3">
@@ -109,7 +109,7 @@ import { isStepUpCancelled, useStepUp } from '@/composables/useStepUp'
 import { useAppStore } from '@/stores/app'
 import { extractApiErrorMessage } from '@/utils/apiError'
 import type { Account, AdminGroup, Proxy } from '@/types'
-import { createMuseModelMappings, createSeedanceModelMappings, getVideoAccountProvider, SEEDANCE_25_FLASH, SEEDANCE_MODELS, SEEDANCE_RESOLUTIONS, VIDEO_ACCOUNT_PROVIDERS, type VideoAccountProvider, type VideoModelMapping } from './videoAccount'
+import { createMagiModelMappings, createMuseModelMappings, createSeedanceModelMappings, getVideoAccountProvider, MAGI_UPSTREAM_MODELS, SEEDANCE_25_FLASH, SEEDANCE_MODELS, SEEDANCE_RESOLUTIONS, VIDEO_ACCOUNT_PROVIDERS, type VideoAccountProvider, type VideoModelMapping } from './videoAccount'
 
 const props = defineProps<{ show: boolean; account?: Account | null; groups: AdminGroup[]; proxies: Proxy[] }>()
 const emit = defineEmits<{ close: []; created: []; updated: [account: Account] }>()
@@ -127,7 +127,7 @@ interface ProviderDraft {
 function providerDefaults(provider: VideoAccountProvider): ProviderDraft {
   return {
     apiKey: '', baseURL: VIDEO_ACCOUNT_PROVIDERS.find(option => option.id === provider)!.baseURL,
-    modelMappings: provider === 'muse' ? createMuseModelMappings() : createSeedanceModelMappings(),
+    modelMappings: provider === 'muse' ? createMuseModelMappings() : provider === 'magi' ? createMagiModelMappings() : createSeedanceModelMappings(),
     resolutions: ['720p'], outputStorage: 'upstream'
   }
 }
@@ -144,7 +144,7 @@ watch(() => [props.show, props.account] as const, () => {
   Object.assign(form, {
     ...defaults, provider,
     name: account?.name ?? '', notes: account?.notes ?? '', baseURL: credentials.base_url || defaults.baseURL,
-    modelMappings: provider === 'muse' ? createMuseModelMappings(credentials) : createSeedanceModelMappings(credentials),
+    modelMappings: provider === 'muse' ? createMuseModelMappings(credentials) : provider === 'magi' ? createMagiModelMappings(credentials) : createSeedanceModelMappings(credentials),
     resolutions: Array.isArray(credentials.seedance_allowed_resolutions) ? [...credentials.seedance_allowed_resolutions] : ['720p'],
     outputStorage: account?.extra?.seedance_output_storage === 'system' ? 'system' : 'upstream',
     groups: [...(account?.group_ids ?? [])], proxyID: account?.proxy_id ?? null, concurrency: account?.concurrency ?? 5
@@ -171,7 +171,12 @@ function handleProviderKeydown(event: KeyboardEvent) {
   tabList.querySelector<HTMLButtonElement>(`#video-provider-${provider}`)?.focus()
 }
 function addModelMapping() {
-  form.modelMappings.push({ enabled: true, downstream: '', upstream: form.provider === 'muse' ? 'muse-video' : '', spec: form.provider === 'muse' ? '' : SEEDANCE_MODELS[0].id })
+  form.modelMappings.push({
+    enabled: true,
+    downstream: '',
+    upstream: form.provider === 'muse' ? 'muse-video' : form.provider === 'magi' ? 'magi-2' : '',
+    spec: form.provider === 'seedance' ? SEEDANCE_MODELS[0].id : ''
+  })
 }
 function close() {
   if (saving.value) return
@@ -188,6 +193,7 @@ async function save() {
   if (new Set(mappings.map(mapping => mapping.downstream)).size !== mappings.length) { app.showError(t('admin.accounts.videoAccount.duplicateModelMapping')); return }
   if (form.provider === 'seedance' && mappings.some(mapping => !SEEDANCE_MODELS.some(model => model.id === mapping.spec))) { app.showError(t('admin.accounts.videoAccount.selectModelSpec')); return }
   if (form.provider === 'muse' && mappings.some(mapping => mapping.upstream !== 'muse-video')) { app.showError(t('admin.accounts.videoAccount.museModelRequired')); return }
+  if (form.provider === 'magi' && mappings.some(mapping => !MAGI_UPSTREAM_MODELS.includes(mapping.upstream as typeof MAGI_UPSTREAM_MODELS[number]))) { app.showError(t('admin.accounts.videoAccount.magiModelRequired')); return }
   if (!form.name.trim() || (!props.account && !form.apiKey.trim()) || !Number.isInteger(form.concurrency) || form.concurrency < 1) {
     app.showError(t('admin.accounts.videoAccount.invalidFields')); return
   }

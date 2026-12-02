@@ -121,6 +121,30 @@ describe('Video account panel', () => {
     expect(mocks.error).toHaveBeenCalledWith('admin.accounts.videoAccount.museModelRequired')
   })
 
+  it('creates a Magi 2 video account and validates upstream model names', async () => {
+    const wrapper = setup()
+    await wrapper.get('[data-testid=video-provider-magi]').trigger('click')
+    expect(wrapper.get<HTMLInputElement>('[data-testid=video-base-url]').element.value).toBe('https://token.secure-skill.com')
+    expect(wrapper.get<HTMLInputElement>('[data-testid=video-model-downstream-0]').element.value).toBe('magi-2')
+    expect(wrapper.get<HTMLInputElement>('[data-testid=video-model-upstream-0]').element.value).toBe('magi-2')
+    await wrapper.get('[data-testid=video-name]').setValue('Magi 2 Upstream')
+    await wrapper.get('[data-testid=video-api-key]').setValue('synthetic-magi-key')
+    await wrapper.get('[data-testid=video-model-upstream-0]').setValue('invalid-video')
+    await wrapper.get('form').trigger('submit'); await flushPromises()
+    expect(mocks.create).not.toHaveBeenCalled()
+    expect(mocks.error).toHaveBeenCalledWith('admin.accounts.videoAccount.magiModelRequired')
+    await wrapper.get('[data-testid=video-model-upstream-0]').setValue('magi-2-times')
+    wrapper.getComponent(GroupSelector).vm.$emit('update:modelValue', [7])
+    await wrapper.get('form').trigger('submit'); await flushPromises()
+    expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({
+      name: 'Magi 2 Upstream', platform: 'openai', type: 'apikey', group_ids: [7],
+      credentials: expect.objectContaining({
+        api_key: 'synthetic-magi-key', base_url: 'https://token.secure-skill.com', openai_capabilities: ['magi'],
+        model_mapping: { 'magi-2': 'magi-2-times' }
+      })
+    }))
+  })
+
   it('creates a video-only account with documented models and selected resolution capabilities', async () => {
     const wrapper = setup()
     expect(wrapper.get<HTMLInputElement>('[data-testid="video-base-url"]').element.value).toBe('https://api.newtoken.club')

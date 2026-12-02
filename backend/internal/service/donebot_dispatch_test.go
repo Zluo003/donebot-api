@@ -79,7 +79,7 @@ func (u *doneBotDispatchTransport) Do(req *http.Request, _ string, accountID int
 			switch u.protocol {
 			case DoneBotDispatchImages:
 				body = `{"data":[{"url":"https://assets.example.test/picture.png"}],"usage":{}}`
-			case DoneBotDispatchSeedance, DoneBotDispatchMuse:
+			case DoneBotDispatchSeedance, DoneBotDispatchMuse, DoneBotDispatchMagi:
 				body = fmt.Sprintf(`{"id":"provider-%d"}`, accountID)
 			default:
 				body = fmt.Sprintf(`{"data":[{"task_id":"provider-%d"}]}`, accountID)
@@ -91,7 +91,7 @@ func (u *doneBotDispatchTransport) Do(req *http.Request, _ string, accountID int
 			body = `{"status":"failed","error":{"message":"fixture generation failed"}}`
 		} else {
 			switch u.protocol {
-			case DoneBotDispatchMuse:
+			case DoneBotDispatchMuse, DoneBotDispatchMagi:
 				body = `{"id":"native","status":"completed","video_url":"https://assets.example.test/movie.mp4","duration":"999s"}`
 			case DoneBotDispatchSeedance:
 				body = `{"id":"native","status":"succeeded","content":{"video_url":"https://assets.example.test/movie.mp4"},"duration":5,"resolution":"720p","usage":{"completion_tokens":20}}`
@@ -118,6 +118,9 @@ func doneBotDispatchFixture(t *testing.T, protocol string) (*apimartSettlementWo
 	if protocol == DoneBotDispatchMuse {
 		model, kind, cap = "muse-video", "video", OpenAIEndpointCapabilityMuse
 	}
+	if protocol == DoneBotDispatchMagi {
+		model, kind, cap = "magi-2", "video", OpenAIEndpointCapabilityMagi
+	}
 	if protocol == DoneBotDispatchImages {
 		model, kind, cap = "gpt-image-2.6-flare", "image", ""
 	}
@@ -126,6 +129,9 @@ func doneBotDispatchFixture(t *testing.T, protocol string) (*apimartSettlementWo
 		a := Account{ID: i, GroupIDs: []int64{7}, Priority: int(i), Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true, Concurrency: 20, Credentials: map[string]any{"api_key": "fixture", "base_url": "https://provider.invalid", "model_mapping": map[string]any{model: fmt.Sprintf("vendor-alias-%d", i)}}, Extra: map[string]any{}}
 		if cap != "" {
 			a.Credentials["openai_capabilities"] = []string{string(cap)}
+		}
+		if protocol == DoneBotDispatchMagi {
+			a.Credentials["model_mapping"] = map[string]any{model: "magi-2"}
 		}
 		accounts = append(accounts, a)
 	}
@@ -140,6 +146,9 @@ func doneBotDispatchFixture(t *testing.T, protocol string) (*apimartSettlementWo
 	if kind == "video" {
 		tier = "720p"
 	}
+	if protocol == DoneBotDispatchMagi {
+		tier = "1080p"
+	}
 	repo.p = &DoneBotMediaPrecharge{ReceiptID: receipt, UserID: 100, APIKeyID: 9, GroupID: 7, AccountID: 1, State: "prepaid", Amount: 1, Model: model, Kind: kind, Snapshot: DoneBotMediaPriceSnapshot{Kind: kind, MaxUnits: 17, Tier: tier, Rates: map[string]DoneBotMediaUnitPrice{tier: {Actual: 0.1, Total: 0.1}}, RateMultiplier: 1, AccountRateMultiplier: 1}}
 	upstream := &doneBotDispatchTransport{protocol: protocol, reject: map[int64]bool{}, terminalFailure: map[int64]bool{}}
 	cfg := &config.Config{RunMode: config.RunModeSimple}
@@ -151,8 +160,17 @@ func doneBotDispatchFixture(t *testing.T, protocol string) (*apimartSettlementWo
 			return seedanceReferenceResponse(seedanceReferenceMovieFixture(1000, 8500, 0)), nil
 		})}}
 	}
+	if protocol == DoneBotDispatchMagi {
+		repo.p.Snapshot.VideoBilling = "submitted"
+		repo.p.Snapshot.MaxUnits = 6
+		repo.p.Amount = 0.6
+		repo.p.TotalAmount = 0.6
+		s.generatedMedia = &generatedMediaUploader{assets: &generatedMediaAssetsStub{}, client: &http.Client{Transport: seedanceReferenceRoundTripper(func(*http.Request) (*http.Response, error) {
+			return seedanceReferenceResponse(seedanceReferenceMovieFixture(1000, 6000, 0)), nil
+		})}}
+	}
 	keys := &APIKeyService{apiKeyRepo: doneBotDispatchKeyRepo{key: key}}
-	task := DoneBotDispatch{ReceiptID: receipt, TaskID: "dbtask_" + strings.ReplaceAll(receipt, "-", ""), UserID: 100, APIKeyID: 9, GroupID: 7, Protocol: protocol, Kind: kind, Model: model, RoutingModel: model, ForwardModel: model, Path: "/v1/images/generations", ContentType: "application/json", Body: []byte(fmt.Sprintf(`{"model":%q,"prompt":"fixture","resolution":"1K"}`, model)), Info: APIMartRequestInfo{Model: model, Tier: tier, Units: 1}, VideoInfo: GrokMediaRequestInfo{Model: model, Resolution: "720p", DurationSeconds: 5}, CreatedAt: time.Now(), State: "queued", Lease: "fixture"}
+	task := DoneBotDispatch{ReceiptID: receipt, TaskID: "dbtask_" + strings.ReplaceAll(receipt, "-", ""), UserID: 100, APIKeyID: 9, GroupID: 7, Protocol: protocol, Kind: kind, Model: model, RoutingModel: model, ForwardModel: model, Path: "/v1/images/generations", ContentType: "application/json", Body: []byte(fmt.Sprintf(`{"model":%q,"prompt":"fixture","resolution":"1K"}`, model)), Info: APIMartRequestInfo{Model: model, Tier: tier, Units: 1}, VideoInfo: GrokMediaRequestInfo{Model: model, Resolution: tier, DurationSeconds: 5}, CreatedAt: time.Now(), State: "queued", Lease: "fixture"}
 	if kind == "music" {
 		task.Body = []byte(`{"model":"suno","version":"v6","prompt":"fixture","custom":false}`)
 	}
@@ -161,6 +179,11 @@ func doneBotDispatchFixture(t *testing.T, protocol string) (*apimartSettlementWo
 	}
 	if protocol == DoneBotDispatchMuse {
 		task.Body = []byte(`{"model":"muse-video","prompt":"fixture","duration":5,"resolution":"720p"}`)
+		task.Path = "/v1/videos"
+	}
+	if protocol == DoneBotDispatchMagi {
+		task.Body = []byte(`{"model":"magi-2","prompt":"fixture","duration":6,"resolution":"1080p","ratio":"16:9"}`)
+		task.VideoInfo.DurationSeconds = 6
 		task.Path = "/v1/videos"
 	}
 	if protocol == DoneBotDispatchImages {

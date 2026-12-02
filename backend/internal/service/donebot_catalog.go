@@ -702,12 +702,16 @@ func buildDoneBotPublicCatalog(group *Group, userID int64, installation string, 
 		if row.Kind != "llm" && media == nil {
 			continue
 		}
-		if media != nil && media.Protocol.Adapter == "muse.videos.v1" && row.ChannelPricing != nil {
+		if media != nil && (media.Protocol.Adapter == "muse.videos.v1" || media.Protocol.Adapter == "magi.videos.v1") && row.ChannelPricing != nil {
+			expectedTier := "720p"
+			if media.Protocol.Adapter == "magi.videos.v1" {
+				expectedTier = "1080p"
+			}
 			rate := doneBotPricingMultiplier(group, "video")
 			model.Pricing.PerRequest = multiplied(row.ChannelPricing.PerRequestPrice, rate)
 			model.Pricing.Tiers = map[string]float64{}
 			for _, tier := range row.ChannelPricing.Intervals {
-				if tier.TierLabel != "720p" {
+				if tier.TierLabel != expectedTier {
 					continue
 				}
 				if price := multiplied(tier.PerRequestPrice, rate); price != nil {

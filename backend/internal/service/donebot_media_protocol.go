@@ -87,7 +87,9 @@ func (s *OpenAIGatewayService) UnifiedMediaNativeModel(ctx context.Context, key 
 		}
 		native := a.GetMappedModel(mapping.MappedModel)
 		if kind == "video" {
-			if a.SupportsMuseModel(mapping.MappedModel) {
+			if a.SupportsMagiModel(mapping.MappedModel) {
+				native = "magi-2"
+			} else if a.SupportsMuseModel(mapping.MappedModel) {
 				native = "muse-video"
 			} else if a.SupportsOpenAIEndpointCapability(OpenAIEndpointCapabilitySeedance) {
 				native = SeedanceSpecModelForAccount(a, mapping.MappedModel)
@@ -206,7 +208,58 @@ func ConvertUnifiedMedia(body []byte, kind, native string) ([]byte, string, erro
 		if err := validateUnifiedVideoRoles(r); err != nil {
 			return nil, "", err
 		}
-		if native == "muse-video" {
+		if native == "magi-2" {
+			if !slices.Contains([]string{"text", "reference", "first_frame", "first_last_frame"}, r.Mode) {
+				return nil, "", fmt.Errorf("this video mode is not supported by Magi 2")
+			}
+			if !strings.EqualFold(strings.TrimSpace(r.Resolution), "1080p") {
+				return nil, "", fmt.Errorf("magi-2 requires resolution 1080p")
+			}
+			out["resolution"] = "1080p"
+			if *r.Duration < magiMinDurationSeconds || *r.Duration > magiMaxDurationSeconds {
+				return nil, "", fmt.Errorf("invalid_duration")
+			}
+			if !slices.Contains(magiAllowedRatios, r.AspectRatio) {
+				return nil, "", fmt.Errorf("ratio must be one of %s", strings.Join(magiAllowedRatios, ", "))
+			}
+			out["ratio"] = r.AspectRatio
+			switch r.Mode {
+			case "first_frame":
+				out["first_frame_url"] = r.References[0].URL
+			case "first_last_frame":
+				for _, ref := range r.References {
+					if ref.Role == "first_frame" {
+						out["first_frame_url"] = ref.URL
+					} else if ref.Role == "last_frame" {
+						out["last_frame_url"] = ref.URL
+					}
+				}
+			case "reference":
+				images, videos, audios := 0, 0, 0
+				media := make([]map[string]string, 0, len(r.References))
+				for _, ref := range r.References {
+					switch ref.Type {
+					case "image":
+						images++
+					case "video":
+						videos++
+					case "audio":
+						audios++
+					}
+					media = append(media, map[string]string{"type": "reference_" + ref.Type, "url": ref.URL})
+				}
+				if images > magiMaxReferenceImages || videos > magiMaxReferenceVideos || audios > magiMaxReferenceAudios || len(media) > magiMaxReferenceTotal {
+					return nil, "", fmt.Errorf("magi-2 reference media limit exceeded")
+				}
+				out["media"] = media
+			}
+			if r.OutputFormat != "" {
+				if r.OutputFormat != "mp4" {
+					return nil, "", fmt.Errorf("only MP4 output is supported by Magi 2")
+				}
+				delete(out, "output_format")
+			}
+		} else if native == "muse-video" {
 			if r.Mode != "text" && r.Mode != "reference" {
 				return nil, "", fmt.Errorf("this video mode is not supported by Muse")
 			}

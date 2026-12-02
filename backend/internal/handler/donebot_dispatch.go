@@ -60,7 +60,7 @@ func (h *OpenAIGatewayHandler) serveDoneBotDispatchVideoContent(c *gin.Context) 
 	if response.ErrorFrom(c, err) {
 		return true
 	}
-	if (task.Protocol != service.DoneBotDispatchSeedance && task.Protocol != service.DoneBotDispatchMuse) || task.Kind != "video" {
+	if (task.Protocol != service.DoneBotDispatchSeedance && task.Protocol != service.DoneBotDispatchMuse && task.Protocol != service.DoneBotDispatchMagi) || task.Kind != "video" {
 		h.errorResponse(c, http.StatusNotFound, "not_found_error", "Video task not found")
 		return true
 	}
@@ -78,6 +78,8 @@ func (h *OpenAIGatewayHandler) serveDoneBotDispatchVideoContent(c *gin.Context) 
 	writeContent := h.gatewayService.WriteSeedanceVideoContent
 	if task.Protocol == service.DoneBotDispatchMuse {
 		writeContent = h.gatewayService.WriteMuseVideoContent
+	} else if task.Protocol == service.DoneBotDispatchMagi {
+		writeContent = h.gatewayService.WriteMagiVideoContent
 	}
 	if err := writeContent(c.Request.Context(), c, result, key.ID); err != nil && !service.IsResponseCommitted(c) {
 		if errors.Is(err, service.ErrAssetNotFound) || errors.Is(err, service.ErrAssetStorageUnavailable) {

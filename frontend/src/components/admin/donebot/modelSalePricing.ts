@@ -33,8 +33,8 @@ export function createModelPriceDraft(row: DoneBotModel, kind: Modality): ModelP
       const defaults = row.audio_price_unit === 'million_characters' || row.model === 'gpt-4o-mini-tts' || 'tts' in tiers ? ['tts'] : ['v6', 'v6-wild', 'v6-mini', 'custom-model']
       fields = [...new Set([...defaults, ...Object.keys(tiers)])].map(tier => ({ key: `tier-${tier}`, label: tier, factor: 1, value: display(tiers[tier] ?? row.effective_per_request_price) }))
     }
-  } else if (row.video_billing === 'actual') {
-    const resolutions = ['720p']
+  } else if (row.video_billing === 'actual' || row.video_billing === 'flat_submitted') {
+    const resolutions = row.video_billing === 'flat_submitted' ? (row.video_resolutions?.length ? row.video_resolutions : ['1080p']) : ['720p']
     fields = resolutions.map(resolution => ({
       key: `video-${resolution || 'default'}-no-reference`, label: resolution || '默认档', factor: 1,
       resolution, referenceVideo: false,

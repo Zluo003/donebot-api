@@ -147,7 +147,7 @@ func generatedMediaPaths(provider string, body []byte) []string {
 			paths = append(paths, path)
 		}
 	}
-	if provider == "muse" {
+	if provider == "muse" || provider == "magi" {
 		for _, path := range []string{"video_url", "url", "output.0.url"} {
 			add(path)
 		}

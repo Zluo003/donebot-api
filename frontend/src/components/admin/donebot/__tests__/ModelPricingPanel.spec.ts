@@ -40,6 +40,21 @@ describe('DoneBot individual model sale prices', () => {
       { resolution: '720p', reference_video: false, price_per_second: .25 }
     ] } }] })
   })
+  it('edits only the Magi 2 1080p tariff without reference video fields', async () => {
+    mockResult(fixture([{ ...row('magi-2', 'video', { video_prices: [
+      { resolution: '1080p', reference_video: false, price_per_second: .4 }
+    ] }), video_billing: 'flat_submitted', video_resolutions: ['1080p'] }]))
+    const wrapper = mount(VideoModelsPanel); await flushPromises()
+    expect(wrapper.text()).toContain('USD / 秒')
+    expect(wrapper.text()).not.toContain('实际成片时长')
+    expect(wrapper.findAll('input[type=number]')).toHaveLength(1)
+    expect(wrapper.find('table').exists()).toBe(false)
+    await wrapper.get('[data-testid="price-magi-2-video-1080p-no-reference"]').setValue('0.35')
+    await wrapper.get('[data-test="save-configuration"]').trigger('click'); await flushPromises()
+    expect(donebot.saveConfiguration).toHaveBeenCalledWith('video', { models: [{ model: 'magi-2', enabled: true, pricing: { video_prices: [
+      { resolution: '1080p', reference_video: false, price_per_second: .35 }
+    ] } }] })
+  })
   it('edits only a multiplier for each LLM and never submits token prices', async () => {
     mockResult(fixture([
       row('gpt-test', 'llm', { rate_multiplier: 1.2 }),

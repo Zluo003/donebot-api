@@ -41,7 +41,7 @@ func (e GrokMediaEndpoint) RequiresRequestBody() bool {
 }
 
 func (e GrokMediaEndpoint) IsVideoLookupRequest() bool {
-	return e == MuseEndpointStatus || e == MuseEndpointContent || e == GrokMediaEndpointVideoStatus || e == GrokMediaEndpointVideoContent || e == SeedanceEndpointStatus || e == SeedanceEndpointDelete || e == SeedanceEndpointContent
+	return e == MagiEndpointStatus || e == MagiEndpointContent || e == MuseEndpointStatus || e == MuseEndpointContent || e == GrokMediaEndpointVideoStatus || e == GrokMediaEndpointVideoContent || e == SeedanceEndpointStatus || e == SeedanceEndpointDelete || e == SeedanceEndpointContent
 }
 
 func (e GrokMediaEndpoint) IsGenerationRequest() bool {
@@ -465,10 +465,10 @@ func (s *OpenAIGatewayService) StoreGrokVideoPendingBilling(
 	pending.BillingModel = strings.TrimSpace(pending.BillingModel)
 	pending.UpstreamModel = strings.TrimSpace(pending.UpstreamModel)
 	pending.OriginalModel = strings.TrimSpace(pending.OriginalModel)
-	if !strings.HasPrefix(requestID, "seedance:") && !strings.HasPrefix(requestID, "muse:") && pending.VideoResolution != "" {
+	if !strings.HasPrefix(requestID, "seedance:") && !strings.HasPrefix(requestID, "muse:") && !strings.HasPrefix(requestID, "magi:") && pending.VideoResolution != "" {
 		pending.VideoResolution = NormalizeVideoBillingResolutionOrDefault(pending.VideoResolution)
 	}
-	if !strings.HasPrefix(requestID, "seedance:") && !strings.HasPrefix(requestID, "muse:") && pending.VideoDurationSeconds > 0 {
+	if !strings.HasPrefix(requestID, "seedance:") && !strings.HasPrefix(requestID, "muse:") && !strings.HasPrefix(requestID, "magi:") && pending.VideoDurationSeconds > 0 {
 		pending.VideoDurationSeconds = NormalizeVideoBillingDurationSecondsOrDefault(pending.VideoDurationSeconds)
 	}
 	// Always stamp create-accept time when missing so deferred duration_ms is E2E.

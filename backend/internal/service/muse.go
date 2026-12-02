@@ -30,9 +30,9 @@ func (e GrokMediaEndpoint) IsMuse() bool {
 	return e == MuseEndpointCreate || e == MuseEndpointStatus || e == MuseEndpointContent
 }
 
-func (e GrokMediaEndpoint) IsNativeVideo() bool { return e.IsSeedance() || e.IsMuse() }
+func (e GrokMediaEndpoint) IsNativeVideo() bool { return e.IsSeedance() || e.IsMuse() || e.IsMagi() }
 func (e GrokMediaEndpoint) IsNativeVideoCreate() bool {
-	return e == SeedanceEndpointCreate || e == MuseEndpointCreate
+	return e == SeedanceEndpointCreate || e == MuseEndpointCreate || e == MagiEndpointCreate
 }
 func MuseTaskKey(id string) string { return "muse:" + strings.TrimSpace(id) }
 

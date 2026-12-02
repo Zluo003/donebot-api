@@ -44,6 +44,9 @@ func (j APIMartSettlementJob) ID() string {
 }
 
 func (j APIMartSettlementJob) TaskKey() string {
+	if j.Provider == "magi" {
+		return MagiTaskKey(strings.TrimPrefix(j.TaskID, "magi:"))
+	}
 	if j.Provider == "muse" {
 		return MuseTaskKey(strings.TrimPrefix(j.TaskID, "muse:"))
 	}
@@ -247,7 +250,7 @@ func (w *apimartSettlementWorker) settle(ctx context.Context, job APIMartSettlem
 			return false, err
 		}
 	}
-	if job.Provider == "seedance" || job.Provider == "muse" {
+	if job.Provider == "seedance" || job.Provider == "muse" || job.Provider == "magi" {
 		return w.settleSeedance(ctx, job, key, account, subscription)
 	}
 	lookup := APIMartImageTask
@@ -360,6 +363,12 @@ func (w *apimartSettlementWorker) settleSeedance(ctx context.Context, job APIMar
 		if result != nil {
 			native = result.SeedanceResponseBody
 		}
+	} else if job.Provider == "magi" {
+		c.Request, _ = http.NewRequestWithContext(ctx, http.MethodGet, "http://gateway.invalid/v1/videos/"+strings.TrimPrefix(job.TaskID, "magi:"), nil)
+		result, err = w.service.ForwardMagi(ctx, c, account, MagiEndpointStatus, job.TaskKey(), nil)
+		if result != nil {
+			native = result.SeedanceResponseBody
+		}
 	} else {
 		result, err = w.service.ForwardSeedance(ctx, c, account, SeedanceEndpointStatus, job.TaskKey(), nil)
 		native = recorder.Body.Bytes()
@@ -377,6 +386,8 @@ func (w *apimartSettlementWorker) settleSeedance(ctx context.Context, job APIMar
 			}
 		}
 		result = MergeMuseCompletion(result, job.VideoPending, job.TaskKey())
+	} else if job.Provider == "magi" {
+		result = MergeMagiCompletion(result, job.VideoPending, job.TaskKey())
 	} else {
 		result = MergeSeedanceCompletion(result, job.VideoPending, job.TaskKey())
 	}
@@ -430,13 +441,15 @@ func (w *apimartSettlementWorker) recoverDoneBotMedia(ctx context.Context, now t
 			}
 		} else if p.OperationStatus == "failed" || p.OperationStatus == "cancelled" {
 			err = w.service.refundDoneBotMedia(ctx, p.ReceiptID, p.APIKeyID, "")
-		} else if strings.HasPrefix(p.TaskKey, "seedance:") || strings.HasPrefix(p.TaskKey, "muse:") || strings.HasPrefix(p.TaskKey, "apimart:") {
+		} else if strings.HasPrefix(p.TaskKey, "seedance:") || strings.HasPrefix(p.TaskKey, "muse:") || strings.HasPrefix(p.TaskKey, "magi:") || strings.HasPrefix(p.TaskKey, "apimart:") {
 			job := APIMartSettlementJob{TaskID: p.TaskKey, UserID: p.UserID, APIKeyID: p.APIKeyID, GroupID: p.GroupID, AccountID: p.AccountID, QuotaPlatform: PlatformOpenAI}
 			created := p.CreatedAt.UTC().Format(time.RFC3339Nano)
-			if strings.HasPrefix(p.TaskKey, "seedance:") || strings.HasPrefix(p.TaskKey, "muse:") {
+			if strings.HasPrefix(p.TaskKey, "seedance:") || strings.HasPrefix(p.TaskKey, "muse:") || strings.HasPrefix(p.TaskKey, "magi:") {
 				job.Provider = "seedance"
 				if strings.HasPrefix(p.TaskKey, "muse:") {
 					job.Provider = "muse"
+				} else if strings.HasPrefix(p.TaskKey, "magi:") {
+					job.Provider = "magi"
 				}
 				seconds := 0
 				if p.Snapshot.VideoBilling == "submitted" || job.Provider == "muse" {
