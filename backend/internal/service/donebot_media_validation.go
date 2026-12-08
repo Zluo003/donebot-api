@@ -83,7 +83,7 @@ func validateDoneBotMediaModel(model *DoneBotCatalogModel, kind, path string, pa
 	case "image":
 		mediaType, iface, adapters = "image", "openai.images", []string{"openai.images.v1", "donebot.images.async.v1", "apimart.images.v1"}
 	case "video":
-		mediaType, iface, adapters = "video", "openai.videos", []string{"seedance.videos.v1", "muse.videos.v1", "magi.videos.v1"}
+		mediaType, iface, adapters = "video", "openai.videos", []string{"seedance.videos.v1", "muse.videos.v1", "magi.videos.v1", "xingapi.videos.v1"}
 	case "music":
 		mediaType, iface, adapters = "music", "openai.music", []string{"apimart.music.v1"}
 	case "speech":
@@ -144,6 +144,24 @@ func validateDoneBotMediaModel(model *DoneBotCatalogModel, kind, path string, pa
 			return ErrDoneBotMediaInvalid
 		}
 		if _, err := ParseMagiRequest(body); err != nil {
+			return ErrDoneBotMediaInvalid
+		}
+		return nil
+	}
+
+	if protocol.Adapter == "xingapi.videos.v1" {
+		native := make(map[string]any, len(parameters)+1)
+		for key, value := range parameters {
+			native[key] = value
+		}
+		if _, exists := native["model"]; !exists {
+			native["model"] = model.ID
+		}
+		body, err := json.Marshal(native)
+		if err != nil {
+			return ErrDoneBotMediaInvalid
+		}
+		if _, err := ParseXingAPIRequest(body); err != nil {
 			return ErrDoneBotMediaInvalid
 		}
 		return nil
@@ -306,7 +324,7 @@ func doneBotAdapterAllowsPath(adapter, path string) bool {
 		return path == "/v1/images/generations" || path == "/v1/images/edits"
 	case "donebot.images.async.v1":
 		return path == "/v1/images/generations/async" || path == "/v1/images/edits/async"
-	case "muse.videos.v1", "magi.videos.v1":
+	case "muse.videos.v1", "magi.videos.v1", "xingapi.videos.v1":
 		return path == "/v1/videos"
 	case "seedance.videos.v1":
 		return path == "/v1/videos" || path == "/v1/videos/edits" || path == "/v1/videos/extensions"
@@ -436,6 +454,23 @@ func estimateDoneBotMediaModel(model *DoneBotCatalogModel, parameters map[string
 			return nil
 		}
 		tariff = valueAt(model.Pricing.Tiers, "1080p")
+		if tariff == nil {
+			tariff = doneBotCatalogPrice(model.Pricing.PerRequest, 1)
+		}
+		units = decimal.NewFromInt(int64(seconds))
+	case "xingapi.videos.v1":
+		seconds, ok := doneBotMediaInteger(parameters["duration"])
+		if !ok {
+			seconds, ok = doneBotMediaInteger(parameters["seconds"])
+		}
+		if !ok || seconds < happyWanMinDurationSeconds || seconds > happyWanMaxDurationSeconds || model.Pricing.Unit != "second" {
+			return nil
+		}
+		resolution := strings.ToLower(strings.TrimSpace(selected("resolution")))
+		if !slices.Contains(happyWanAllowedResolutions, resolution) {
+			return nil
+		}
+		tariff = valueAt(model.Pricing.Tiers, resolution)
 		if tariff == nil {
 			tariff = doneBotCatalogPrice(model.Pricing.PerRequest, 1)
 		}

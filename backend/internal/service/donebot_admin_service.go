@@ -306,6 +306,9 @@ func (s *DoneBotAdminService) catalog(ctx context.Context, g *Group) ([]DoneBotM
 			} else if doneBotMagiModel(firstNonEmpty(row.routingModel, row.Model), accounts) {
 				row.VideoBilling = "flat_submitted"
 				row.VideoResolutions = []string{"1080p"}
+			} else if doneBotXingAPIModel(firstNonEmpty(row.routingModel, row.Model), accounts) {
+				row.VideoBilling = "flat_submitted"
+				row.VideoResolutions = slices.Clone(happyWanAllowedResolutions)
 			}
 		}
 		if len(row.VideoResolutions) == 0 {

@@ -459,6 +459,9 @@ func openAICompatibleAccountEligibilityFailureReasonBeforeProfit(ctx context.Con
 	if requiredCapability == OpenAIEndpointCapabilityMagi && !account.SupportsMagiModel(requestedModel) {
 		return "model_not_supported"
 	}
+	if requiredCapability == OpenAIEndpointCapabilityXingAPI && !account.SupportsXingAPIModel(requestedModel) {
+		return "model_not_supported"
+	}
 	if requireCompact && openAICompactSupportTier(account) == 0 {
 		return "compact_unsupported"
 	}

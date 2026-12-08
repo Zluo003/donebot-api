@@ -161,7 +161,7 @@ func (r *usageBillingRepository) BindDoneBotMediaTask(ctx context.Context, recei
 		return service.ErrDoneBotMediaInvalid
 	}
 	taskID, provider := taskKey, "donebot"
-	for _, prefix := range []string{"seedance:", "muse:", "magi:", "apimart:image:", "apimart:music:"} {
+	for _, prefix := range []string{"seedance:", "muse:", "magi:", "xingapi:", "apimart:image:", "apimart:music:"} {
 		if strings.HasPrefix(taskKey, prefix) {
 			taskID = strings.TrimPrefix(taskKey, prefix)
 			provider = strings.Split(prefix, ":")[0]

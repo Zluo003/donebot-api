@@ -79,7 +79,7 @@ func (u *doneBotDispatchTransport) Do(req *http.Request, _ string, accountID int
 			switch u.protocol {
 			case DoneBotDispatchImages:
 				body = `{"data":[{"url":"https://assets.example.test/picture.png"}],"usage":{}}`
-			case DoneBotDispatchSeedance, DoneBotDispatchMuse, DoneBotDispatchMagi:
+			case DoneBotDispatchSeedance, DoneBotDispatchMuse, DoneBotDispatchMagi, DoneBotDispatchXingAPI:
 				body = fmt.Sprintf(`{"id":"provider-%d"}`, accountID)
 			default:
 				body = fmt.Sprintf(`{"data":[{"task_id":"provider-%d"}]}`, accountID)
@@ -91,7 +91,7 @@ func (u *doneBotDispatchTransport) Do(req *http.Request, _ string, accountID int
 			body = `{"status":"failed","error":{"message":"fixture generation failed"}}`
 		} else {
 			switch u.protocol {
-			case DoneBotDispatchMuse, DoneBotDispatchMagi:
+			case DoneBotDispatchMuse, DoneBotDispatchMagi, DoneBotDispatchXingAPI:
 				body = `{"id":"native","status":"completed","video_url":"https://assets.example.test/movie.mp4","duration":"999s"}`
 			case DoneBotDispatchSeedance:
 				body = `{"id":"native","status":"succeeded","content":{"video_url":"https://assets.example.test/movie.mp4"},"duration":5,"resolution":"720p","usage":{"completion_tokens":20}}`
@@ -121,6 +121,9 @@ func doneBotDispatchFixture(t *testing.T, protocol string) (*apimartSettlementWo
 	if protocol == DoneBotDispatchMagi {
 		model, kind, cap = "magi-2", "video", OpenAIEndpointCapabilityMagi
 	}
+	if protocol == DoneBotDispatchXingAPI {
+		model, kind, cap = "happywan", "video", OpenAIEndpointCapabilityXingAPI
+	}
 	if protocol == DoneBotDispatchImages {
 		model, kind, cap = "gpt-image-2.6-flare", "image", ""
 	}
@@ -132,6 +135,9 @@ func doneBotDispatchFixture(t *testing.T, protocol string) (*apimartSettlementWo
 		}
 		if protocol == DoneBotDispatchMagi {
 			a.Credentials["model_mapping"] = map[string]any{model: "magi-2"}
+		}
+		if protocol == DoneBotDispatchXingAPI {
+			a.Credentials["model_mapping"] = map[string]any{model: "happywan"}
 		}
 		accounts = append(accounts, a)
 	}
@@ -160,7 +166,7 @@ func doneBotDispatchFixture(t *testing.T, protocol string) (*apimartSettlementWo
 			return seedanceReferenceResponse(seedanceReferenceMovieFixture(1000, 8500, 0)), nil
 		})}}
 	}
-	if protocol == DoneBotDispatchMagi {
+	if protocol == DoneBotDispatchMagi || protocol == DoneBotDispatchXingAPI {
 		repo.p.Snapshot.VideoBilling = "submitted"
 		repo.p.Snapshot.MaxUnits = 6
 		repo.p.Amount = 0.6
@@ -183,6 +189,11 @@ func doneBotDispatchFixture(t *testing.T, protocol string) (*apimartSettlementWo
 	}
 	if protocol == DoneBotDispatchMagi {
 		task.Body = []byte(`{"model":"magi-2","prompt":"fixture","duration":6,"resolution":"1080p","ratio":"16:9"}`)
+		task.VideoInfo.DurationSeconds = 6
+		task.Path = "/v1/videos"
+	}
+	if protocol == DoneBotDispatchXingAPI {
+		task.Body = []byte(`{"model":"happywan","prompt":"fixture","duration":6,"resolution":"720p","ratio":"16:9"}`)
 		task.VideoInfo.DurationSeconds = 6
 		task.Path = "/v1/videos"
 	}

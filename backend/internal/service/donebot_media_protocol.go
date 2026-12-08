@@ -87,7 +87,9 @@ func (s *OpenAIGatewayService) UnifiedMediaNativeModel(ctx context.Context, key 
 		}
 		native := a.GetMappedModel(mapping.MappedModel)
 		if kind == "video" {
-			if a.SupportsMagiModel(mapping.MappedModel) {
+			if a.SupportsXingAPIModel(mapping.MappedModel) {
+				native = "happywan"
+			} else if a.SupportsMagiModel(mapping.MappedModel) {
 				native = "magi-2"
 			} else if a.SupportsMuseModel(mapping.MappedModel) {
 				native = "muse-video"
@@ -208,7 +210,81 @@ func ConvertUnifiedMedia(body []byte, kind, native string) ([]byte, string, erro
 		if err := validateUnifiedVideoRoles(r); err != nil {
 			return nil, "", err
 		}
-		if native == "magi-2" {
+		if native == "happywan" {
+			if !slices.Contains([]string{"text", "reference", "first_frame", "first_last_frame"}, r.Mode) {
+				return nil, "", fmt.Errorf("this video mode is not supported by HappyWan")
+			}
+			res := strings.ToLower(strings.TrimSpace(r.Resolution))
+			if !slices.Contains(happyWanAllowedResolutions, res) {
+				return nil, "", fmt.Errorf("happywan requires resolution in %s", strings.Join(happyWanAllowedResolutions, ", "))
+			}
+			out["resolution"] = res
+			if *r.Duration < happyWanMinDurationSeconds || *r.Duration > happyWanMaxDurationSeconds {
+				return nil, "", fmt.Errorf("invalid_duration")
+			}
+			if !slices.Contains(happyWanAllowedRatios, r.AspectRatio) {
+				return nil, "", fmt.Errorf("ratio must be one of %s", strings.Join(happyWanAllowedRatios, ", "))
+			}
+			out["ratio"] = r.AspectRatio
+			out["generate_audio"] = true
+			switch r.Mode {
+			case "first_frame":
+				out["images"] = []string{r.References[0].URL}
+			case "first_last_frame":
+				var firstURL, lastURL string
+				for _, ref := range r.References {
+					if ref.Role == "first_frame" {
+						firstURL = ref.URL
+					} else if ref.Role == "last_frame" {
+						lastURL = ref.URL
+					}
+				}
+				out["images"] = []string{firstURL, lastURL}
+			case "reference":
+				var images, videos, audios []string
+				for _, ref := range r.References {
+					switch ref.Type {
+					case "image":
+						images = append(images, ref.URL)
+					case "video":
+						videos = append(videos, ref.URL)
+					case "audio":
+						audios = append(audios, ref.URL)
+					}
+				}
+				if len(images) > happyWanMaxReferenceImages || len(videos) > happyWanMaxReferenceVideos || len(audios) > happyWanMaxReferenceAudios || len(images)+len(videos)+len(audios) > happyWanMaxReferenceTotal {
+					return nil, "", fmt.Errorf("happywan reference media limit exceeded")
+				}
+				if len(images) > 0 {
+					out["images"] = images
+				}
+				if len(videos) > 0 {
+					out["videos"] = videos
+				}
+				if len(audios) > 0 {
+					out["audios"] = audios
+				}
+			}
+			if r.OutputFormat != "" {
+				if r.OutputFormat != "mp4" {
+					return nil, "", fmt.Errorf("only MP4 output is supported by HappyWan via XingAPI")
+				}
+				delete(out, "output_format")
+			}
+			options = []string{"generate_audio", "seed"}
+			for k, v := range r.Options {
+				trimmed := bytes.TrimSpace(v)
+				if k == "generate_audio" && !bytes.Equal(trimmed, []byte("true")) && !bytes.Equal(trimmed, []byte("false")) {
+					return nil, "", fmt.Errorf("generate_audio must be a boolean")
+				}
+				if k == "seed" {
+					var seed int64
+					if err := json.Unmarshal(trimmed, &seed); err != nil || seed < 0 || bytes.ContainsAny(trimmed, ".eE+-") {
+						return nil, "", fmt.Errorf("seed must be a non-negative integer")
+					}
+				}
+			}
+		} else if native == "magi-2" {
 			if !slices.Contains([]string{"text", "reference", "first_frame", "first_last_frame"}, r.Mode) {
 				return nil, "", fmt.Errorf("this video mode is not supported by Magi 2")
 			}

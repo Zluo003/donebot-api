@@ -82,6 +82,8 @@ func (h *OpenAIGatewayHandler) settleSeedanceCompletionBilling(c *gin.Context, l
 		billingResult = service.MergeMuseCompletion(result, pending, taskID)
 	} else if strings.HasPrefix(taskID, "magi:") {
 		billingResult = service.MergeMagiCompletion(result, pending, taskID)
+	} else if strings.HasPrefix(taskID, "xingapi:") {
+		billingResult = service.MergeXingAPICompletion(result, pending, taskID)
 	}
 	if billingResult == nil {
 		return errors.New("video billing duration is unavailable")

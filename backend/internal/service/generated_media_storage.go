@@ -153,6 +153,12 @@ func generatedMediaPaths(provider string, body []byte) []string {
 		}
 		return paths
 	}
+	if provider == "xingapi" {
+		for _, path := range []string{"video_url", "download_url", "content_url", "url", "content.video_url", "output.0.url"} {
+			add(path)
+		}
+		return paths
+	}
 	if provider == "seedance" {
 		add("content.video_url")
 		add("content.last_frame_url")

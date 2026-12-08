@@ -19,6 +19,7 @@ const (
 	DoneBotDispatchSeedance       = "seedance"
 	DoneBotDispatchMuse           = "muse"
 	DoneBotDispatchMagi           = "magi"
+	DoneBotDispatchXingAPI        = "xingapi"
 	DoneBotDispatchCandidateLimit = 3
 )
 
@@ -202,6 +203,8 @@ func (s *OpenAIGatewayService) SubmitDoneBotDispatch(ctx context.Context, key *A
 			err = s.PrepayDoneBotMuse(ctx, key, account, task.Model, task.VideoInfo)
 		case DoneBotDispatchMagi:
 			err = s.PrepayDoneBotMagi(ctx, key, account, task.Model, task.VideoInfo)
+		case DoneBotDispatchXingAPI:
+			err = s.PrepayDoneBotXingAPI(ctx, key, account, task.Model, task.VideoInfo)
 		case DoneBotDispatchSeedance:
 			err = s.PrepayDoneBotSeedance(ctx, key, account, task.Model, task.VideoInfo)
 		default:
@@ -270,7 +273,7 @@ func (task *DoneBotDispatch) PublicBody() []byte {
 		value = map[string]any{}
 	}
 	target := value
-	if task.Protocol != DoneBotDispatchSeedance && task.Protocol != DoneBotDispatchMuse && task.Protocol != DoneBotDispatchMagi {
+	if task.Protocol != DoneBotDispatchSeedance && task.Protocol != DoneBotDispatchMuse && task.Protocol != DoneBotDispatchMagi && task.Protocol != DoneBotDispatchXingAPI {
 		if data, ok := value["data"].(map[string]any); ok {
 			target = data
 		} else {
@@ -417,7 +420,7 @@ func (task *DoneBotDispatch) activateCandidate(index int) error {
 		if candidate.Kind != "audio" || candidate.Path != "/v1/music/generations" || candidate.Info.Model != candidate.PublicModel {
 			return ErrDoneBotMediaInvalid
 		}
-	case DoneBotDispatchSeedance, DoneBotDispatchMagi:
+	case DoneBotDispatchSeedance, DoneBotDispatchMagi, DoneBotDispatchXingAPI:
 		if candidate.Kind != "video" || candidate.Path != "/v1/videos" || candidate.VideoInfo.Model != candidate.PublicModel {
 			return ErrDoneBotMediaInvalid
 		}
@@ -465,7 +468,7 @@ func doneBotDispatchPrepaidKind(protocol string) string {
 		return "image"
 	case DoneBotDispatchAPIMartMusic:
 		return "music"
-	case DoneBotDispatchSeedance, DoneBotDispatchMuse, DoneBotDispatchMagi:
+	case DoneBotDispatchSeedance, DoneBotDispatchMuse, DoneBotDispatchMagi, DoneBotDispatchXingAPI:
 		return "video"
 	default:
 		return ""

@@ -226,6 +226,10 @@ func DoneBotMediaRecoveryMiddleware(recovery DoneBotMediaRecovery, normalizers .
 			completion.TaskKey = service.MagiTaskKey(completion.TaskID)
 			completion.UsageRequestID = service.StableGrokVideoBillingRequestID(completion.TaskKey)
 		}
+		if completion.TaskID != "" && completion.Provider == "xingapi" {
+			completion.TaskKey = service.XingAPITaskKey(completion.TaskID)
+			completion.UsageRequestID = service.StableGrokVideoBillingRequestID(completion.TaskKey)
+		}
 		if completion.TaskID != "" && completion.Provider == "seedance" {
 			completion.TaskKey = service.SeedanceTaskKey(completion.TaskID)
 			completion.UsageRequestID = service.StableGrokVideoBillingRequestID(completion.TaskKey)

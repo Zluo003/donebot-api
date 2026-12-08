@@ -55,6 +55,25 @@ describe('DoneBot individual model sale prices', () => {
       { resolution: '1080p', reference_video: false, price_per_second: .35 }
     ] } }] })
   })
+  it('edits all three HappyWan resolution tariffs without reference video fields', async () => {
+    mockResult(fixture([{ ...row('happywan', 'video', { video_prices: [
+      { resolution: '480p', reference_video: false, price_per_second: .189 },
+      { resolution: '720p', reference_video: false, price_per_second: .299 },
+      { resolution: '1080p', reference_video: false, price_per_second: .599 }
+    ] }), video_billing: 'flat_submitted', video_resolutions: ['480p', '720p', '1080p'] }]))
+    const wrapper = mount(VideoModelsPanel); await flushPromises()
+    expect(wrapper.text()).toContain('USD / 秒')
+    expect(wrapper.text()).not.toContain('实际成片时长')
+    expect(wrapper.findAll('input[type=number]')).toHaveLength(3)
+    expect(wrapper.find('table').exists()).toBe(false)
+    await wrapper.get('[data-testid="price-happywan-video-720p-no-reference"]').setValue('0.32')
+    await wrapper.get('[data-test="save-configuration"]').trigger('click'); await flushPromises()
+    expect(donebot.saveConfiguration).toHaveBeenCalledWith('video', { models: [{ model: 'happywan', enabled: true, pricing: { video_prices: [
+      { resolution: '480p', reference_video: false, price_per_second: .189 },
+      { resolution: '720p', reference_video: false, price_per_second: .32 },
+      { resolution: '1080p', reference_video: false, price_per_second: .599 }
+    ] } }] })
+  })
   it('edits only a multiplier for each LLM and never submits token prices', async () => {
     mockResult(fixture([
       row('gpt-test', 'llm', { rate_multiplier: 1.2 }),

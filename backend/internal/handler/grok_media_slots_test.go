@@ -278,6 +278,11 @@ func newGrokMediaSlotHandlerWithBilling(t *testing.T, money service.UsageBilling
 				accounts[i].Credentials["openai_capabilities"] = []string{"magi"}
 				accounts[i].Credentials["model_mapping"] = map[string]any{"public-magi": "magi-2"}
 			}
+			if len(platforms) > 1 && platforms[1] == "xingapi" {
+				accounts[i].Credentials["base_url"] = "https://xingapi.top"
+				accounts[i].Credentials["openai_capabilities"] = []string{"xingapi"}
+				accounts[i].Credentials["model_mapping"] = map[string]any{"happywan": "happywan"}
+			}
 			if len(platforms) > 1 && platforms[1] == "apimart" {
 				accounts[i].Credentials["base_url"] = "https://api.apimart.ai"
 				accounts[i].Credentials["openai_capabilities"] = []string{"apimart_images", "apimart_suno", "apimart_tts"}

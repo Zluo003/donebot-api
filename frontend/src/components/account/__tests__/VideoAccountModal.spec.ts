@@ -145,6 +145,32 @@ describe('Video account panel', () => {
     }))
   })
 
+  it('creates a XingAPI video account for HappyWan and validates model names', async () => {
+    const wrapper = setup()
+    await wrapper.get('[data-testid=video-provider-xingapi]').trigger('click')
+    expect(wrapper.get<HTMLInputElement>('[data-testid=video-base-url]').element.value).toBe('https://xingapi.top')
+    expect(wrapper.get<HTMLInputElement>('[data-testid=video-model-downstream-0]').element.value).toBe('happywan')
+    expect(wrapper.get<HTMLInputElement>('[data-testid=video-model-upstream-0]').element.value).toBe('happywan')
+    await wrapper.get('[data-testid=video-name]').setValue('XingAPI HappyWan')
+    await wrapper.get('[data-testid=video-api-key]').setValue('synthetic-xingapi-key')
+    await wrapper.get('[data-testid=video-model-downstream-0]').setValue('unknown-video')
+    await wrapper.get('[data-testid=video-model-upstream-0]').setValue('unknown-upstream')
+    await wrapper.get('form').trigger('submit'); await flushPromises()
+    expect(mocks.create).not.toHaveBeenCalled()
+    expect(mocks.error).toHaveBeenCalledWith('admin.accounts.videoAccount.xingapiModelRequired')
+    await wrapper.get('[data-testid=video-model-downstream-0]').setValue('happywan')
+    await wrapper.get('[data-testid=video-model-upstream-0]').setValue('happywan-svip')
+    wrapper.getComponent(GroupSelector).vm.$emit('update:modelValue', [7])
+    await wrapper.get('form').trigger('submit'); await flushPromises()
+    expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({
+      name: 'XingAPI HappyWan', platform: 'openai', type: 'apikey', group_ids: [7],
+      credentials: expect.objectContaining({
+        api_key: 'synthetic-xingapi-key', base_url: 'https://xingapi.top', openai_capabilities: ['xingapi'],
+        model_mapping: { happywan: 'happywan-svip' }
+      })
+    }))
+  })
+
   it('creates a video-only account with documented models and selected resolution capabilities', async () => {
     const wrapper = setup()
     expect(wrapper.get<HTMLInputElement>('[data-testid="video-base-url"]').element.value).toBe('https://api.newtoken.club')
@@ -343,6 +369,7 @@ describe('Video account panel', () => {
     const account = { platform: 'openai', type: 'apikey', credentials: { openai_capabilities: ['seedance'] } } as Account
     expect(isVideoAccount(account)).toBe(true)
     expect(isVideoAccount({ ...account, credentials: { openai_capabilities: ['muse'] } })).toBe(true)
+    expect(isVideoAccount({ ...account, credentials: { openai_capabilities: ['xingapi'] } })).toBe(true)
     expect(isVideoAccount({ ...account, credentials: { openai_capabilities: ['muse', 'chat_completions'] } })).toBe(false)
     expect(isVideoAccount({ ...account, credentials: { openai_capabilities: ['seedance', 'muse'] } })).toBe(false)
     expect(isVideoAccount({ ...account, credentials: { openai_capabilities: ['seedance', 'chat_completions'] } })).toBe(false)

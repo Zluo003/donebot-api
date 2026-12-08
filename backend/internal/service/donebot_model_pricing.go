@@ -98,6 +98,9 @@ func doneBotImagePricingTiers(resolutions []string, inputBilling ...bool) []stri
 }
 
 func doneBotVideoResolutions(model string, accounts []Account) []string {
+	if doneBotXingAPIModel(model, accounts) {
+		return slices.Clone(happyWanAllowedResolutions)
+	}
 	for i := range accounts {
 		account := &accounts[i]
 		if account.IsModelSupported(model) {
@@ -127,11 +130,19 @@ func doneBotMagiModel(model string, accounts []Account) bool {
 	}
 	return false
 }
+func doneBotXingAPIModel(model string, accounts []Account) bool {
+	for i := range accounts {
+		if accounts[i].SupportsXingAPIModel(model) {
+			return true
+		}
+	}
+	return false
+}
 
 func doneBotNativeMediaKind(model string, accounts []Account) (string, string) {
 	for i := range accounts {
 		account := &accounts[i]
-		if account.SupportsMagiModel(model) || account.SupportsMuseModel(model) {
+		if account.SupportsXingAPIModel(model) || account.SupportsMagiModel(model) || account.SupportsMuseModel(model) {
 			return "video", ""
 		}
 		if account.IsModelSupported(model) && account.SupportsOpenAIEndpointCapability(OpenAIEndpointCapabilitySeedance) && SeedanceSpecModelForAccount(account, model) != "" {
@@ -165,7 +176,7 @@ func doneBotHasNativeMediaAccount(model, platform, kind string, accounts []Accou
 		native := account.GetMappedModel(model)
 		switch kind {
 		case "video":
-			if account.SupportsMagiModel(model) || account.SupportsMuseModel(model) {
+			if account.SupportsXingAPIModel(model) || account.SupportsMagiModel(model) || account.SupportsMuseModel(model) {
 				return true
 			}
 			if SeedanceSpecModelForAccount(&account, model) != "" && account.SupportsOpenAIEndpointCapability(OpenAIEndpointCapabilitySeedance) {
@@ -215,20 +226,28 @@ func doneBotEditablePrice(row *DoneBotModel, g *Group, price *ChannelModelPricin
 		}
 	case "video":
 		if row.VideoBilling == "actual" || row.VideoBilling == "flat_submitted" {
-			resolution := "720p"
+			resolutions := []string{"720p"}
 			if row.VideoBilling == "flat_submitted" {
-				resolution = "1080p"
-			}
-			var value *float64
-			if price != nil {
-				value = multiplied(price.PerRequestPrice, m)
-				for _, tier := range price.Intervals {
-					if tier.TierLabel == resolution {
-						value = multiplied(tier.PerRequestPrice, m)
-					}
+				if len(row.VideoResolutions) > 0 {
+					resolutions = row.VideoResolutions
+				} else {
+					resolutions = []string{"1080p"}
 				}
 			}
-			out.VideoPrices = []DoneBotVideoPrice{{Resolution: resolution, PricePerSecond: value}}
+			for _, resolution := range resolutions {
+				var value *float64
+				if price != nil {
+					if len(resolutions) == 1 {
+						value = multiplied(price.PerRequestPrice, m)
+					}
+					for _, tier := range price.Intervals {
+						if strings.EqualFold(strings.TrimSpace(tier.TierLabel), resolution) {
+							value = multiplied(tier.PerRequestPrice, m)
+						}
+					}
+				}
+				out.VideoPrices = append(out.VideoPrices, DoneBotVideoPrice{Resolution: resolution, PricePerSecond: value})
+			}
 			break
 		}
 		for _, resolution := range row.VideoResolutions {
@@ -366,12 +385,16 @@ func (s *DoneBotAdminService) prepareModelPricingUpdate(ctx context.Context, g *
 			tiers := map[string]bool{}
 			for _, v := range value.VideoPrices {
 				if row.VideoBilling == "actual" || row.VideoBilling == "flat_submitted" {
-					expected := "720p"
+					allowed := []string{"720p"}
 					if row.VideoBilling == "flat_submitted" {
-						expected = "1080p"
+						if len(row.VideoResolutions) > 0 {
+							allowed = row.VideoResolutions
+						} else {
+							allowed = []string{"1080p"}
+						}
 					}
 					tier := strings.ToLower(strings.TrimSpace(v.Resolution))
-					if v.ReferenceVideo || tiers[tier] || tier != expected {
+					if v.ReferenceVideo || tiers[tier] || !slices.Contains(allowed, tier) {
 						return nil, invalid()
 					}
 					tiers[tier] = true

@@ -79,6 +79,19 @@ func (h *OpenAIGatewayHandler) doneBotVideoCreate(c *gin.Context, grok gin.Handl
 
 func (h *OpenAIGatewayHandler) dispatchDoneBotVideo(c *gin.Context, grok gin.HandlerFunc, body []byte) {
 	key, _ := middleware.GetAPIKeyFromContext(c)
+	xingapi, err := h.gatewayService.IsXingAPIVideoRequest(c.Request.Context(), key, gjson.GetBytes(body, "model").String())
+	if err != nil {
+		h.errorResponse(c, http.StatusServiceUnavailable, "api_error", "Video routing is unavailable")
+		return
+	}
+	if xingapi {
+		if c.Request.URL.Path != "/v1/videos" && c.Request.URL.Path != "/v1/videos/generations" && c.Request.URL.Path != "/videos" && c.Request.URL.Path != "/videos/generations" {
+			h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", "HappyWan via XingAPI supports video generation only")
+			return
+		}
+		h.XingAPITasks(c)
+		return
+	}
 	magi, err := h.gatewayService.IsMagiVideoRequest(c.Request.Context(), key, gjson.GetBytes(body, "model").String())
 	if err != nil {
 		h.errorResponse(c, http.StatusServiceUnavailable, "api_error", "Video routing is unavailable")
@@ -131,6 +144,9 @@ func (h *OpenAIGatewayHandler) DoneBotVideoStatus(c *gin.Context) {
 	if h.serveDoneBotDispatch(c, c.Param("task_id")) {
 		return
 	}
+	if h.serveXingAPITask(c, false) {
+		return
+	}
 	if h.serveMagiTask(c, false) {
 		return
 	}
@@ -151,6 +167,9 @@ func (h *OpenAIGatewayHandler) DoneBotVideoContent(c *gin.Context) {
 		return
 	}
 	if h.serveDoneBotDispatchVideoContent(c) {
+		return
+	}
+	if h.serveXingAPITask(c, true) {
 		return
 	}
 	if h.serveMagiTask(c, true) {

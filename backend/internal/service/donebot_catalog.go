@@ -702,20 +702,23 @@ func buildDoneBotPublicCatalog(group *Group, userID int64, installation string, 
 		if row.Kind != "llm" && media == nil {
 			continue
 		}
-		if media != nil && (media.Protocol.Adapter == "muse.videos.v1" || media.Protocol.Adapter == "magi.videos.v1") && row.ChannelPricing != nil {
-			expectedTier := "720p"
+		if media != nil && (media.Protocol.Adapter == "muse.videos.v1" || media.Protocol.Adapter == "magi.videos.v1" || media.Protocol.Adapter == "xingapi.videos.v1") && row.ChannelPricing != nil {
+			allowedTiers := []string{"720p"}
 			if media.Protocol.Adapter == "magi.videos.v1" {
-				expectedTier = "1080p"
+				allowedTiers = []string{"1080p"}
+			} else if media.Protocol.Adapter == "xingapi.videos.v1" {
+				allowedTiers = happyWanAllowedResolutions
 			}
 			rate := doneBotPricingMultiplier(group, "video")
 			model.Pricing.PerRequest = multiplied(row.ChannelPricing.PerRequestPrice, rate)
 			model.Pricing.Tiers = map[string]float64{}
 			for _, tier := range row.ChannelPricing.Intervals {
-				if tier.TierLabel != expectedTier {
+				label := strings.ToLower(strings.TrimSpace(tier.TierLabel))
+				if !slices.Contains(allowedTiers, label) {
 					continue
 				}
 				if price := multiplied(tier.PerRequestPrice, rate); price != nil {
-					model.Pricing.Tiers[tier.TierLabel] = *price
+					model.Pricing.Tiers[label] = *price
 				}
 			}
 		}

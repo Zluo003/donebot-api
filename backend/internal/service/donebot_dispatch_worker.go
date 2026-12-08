@@ -101,7 +101,7 @@ func (w *apimartSettlementWorker) processDoneBot(ctx context.Context, task *Done
 			task.State = "retrieving"
 		case task.DoneBotIntent && task.Result != nil && len(task.Artifacts) > 0:
 			task.State = "settling"
-		case task.ProviderTaskID != "" && (task.Protocol == DoneBotDispatchAPIMartImages || task.Protocol == DoneBotDispatchAPIMartMusic || task.Protocol == DoneBotDispatchSeedance || task.Protocol == DoneBotDispatchMuse || task.Protocol == DoneBotDispatchMagi):
+		case task.ProviderTaskID != "" && (task.Protocol == DoneBotDispatchAPIMartImages || task.Protocol == DoneBotDispatchAPIMartMusic || task.Protocol == DoneBotDispatchSeedance || task.Protocol == DoneBotDispatchMuse || task.Protocol == DoneBotDispatchMagi || task.Protocol == DoneBotDispatchXingAPI):
 			task.State = "polling"
 		default:
 			if task.State == "uncertain" {
@@ -202,6 +202,10 @@ func (w *apimartSettlementWorker) processDoneBot(ctx context.Context, task *Done
 				task.failed(account.ID, nil)
 				return save(time.Second)
 			}
+			if task.Protocol == DoneBotDispatchXingAPI && !account.SupportsXingAPIModel(task.RoutingModel) {
+				task.failed(account.ID, nil)
+				return save(time.Second)
+			}
 			if task.Protocol == DoneBotDispatchSeedance && !account.SeedanceAllowsResolution(task.RoutingModel, task.VideoInfo.Resolution) {
 				task.failed(account.ID, nil)
 				return save(time.Second)
@@ -289,6 +293,8 @@ func (w *apimartSettlementWorker) processDoneBot(ctx context.Context, task *Done
 				provider = "muse"
 			case DoneBotDispatchMagi:
 				provider = "magi"
+			case DoneBotDispatchXingAPI:
+				provider = "xingapi"
 			}
 			if task.DoneBotIntent {
 				kind := task.Kind
@@ -331,6 +337,18 @@ func (w *apimartSettlementWorker) processDoneBot(ctx context.Context, task *Done
 					return fmt.Errorf("image storage does not retain results")
 				}
 				uploaded, uploadErr := NewImageResultUploader(storage, "", 0, nil).Rewrite(ctx, task.TaskID, json.RawMessage(task.Response))
+				if uploadErr != nil {
+					_ = save(10 * time.Second)
+					return uploadErr
+				}
+				task.Response = uploaded
+			} else if task.Protocol == DoneBotDispatchXingAPI {
+				account, accountErr := s.accountRepo.GetByID(ctx, task.AccountID)
+				if accountErr != nil && !errors.Is(accountErr, ErrAccountNotFound) {
+					_ = save(10 * time.Second)
+					return accountErr
+				}
+				uploaded, uploadErr := s.RewriteXingAPIGeneratedMedia(ctx, account, task.APIKeyID, task.TaskID, task.ProviderTaskID, task.Response)
 				if uploadErr != nil {
 					_ = save(10 * time.Second)
 					return uploadErr
@@ -414,6 +432,8 @@ func doneBotDispatchRequiredCapabilities(ctx context.Context, service *OpenAIGat
 		capability = OpenAIEndpointCapabilityMuse
 	case DoneBotDispatchMagi:
 		capability = OpenAIEndpointCapabilityMagi
+	case DoneBotDispatchXingAPI:
+		capability = OpenAIEndpointCapabilityXingAPI
 	case DoneBotDispatchSeedance:
 		capability = OpenAIEndpointCapabilitySeedance
 	default:
@@ -450,6 +470,9 @@ func (s *OpenAIGatewayService) doneBotDispatchCandidateExhausted(ctx context.Con
 			continue
 		}
 		if task.Protocol == DoneBotDispatchMagi && !account.SupportsMagiModel(task.RoutingModel) {
+			continue
+		}
+		if task.Protocol == DoneBotDispatchXingAPI && !account.SupportsXingAPIModel(task.RoutingModel) {
 			continue
 		}
 		if task.Protocol == DoneBotDispatchSeedance && !account.SeedanceAllowsResolution(task.RoutingModel, task.VideoInfo.Resolution) {
@@ -516,6 +539,14 @@ func (w *apimartSettlementWorker) sendDoneBot(ctx context.Context, task *DoneBot
 			task.State = "polling"
 			return nil
 		}
+	case DoneBotDispatchXingAPI:
+		task.Result, err = s.ForwardXingAPI(ctx, c, account, XingAPIEndpointCreate, "", requestBody)
+		status, body = recorder.Code, recorder.Body.Bytes()
+		if err == nil && task.Result != nil && task.Result.ResponseID != "" {
+			task.ProviderTaskID = strings.TrimPrefix(task.Result.ResponseID, "xingapi:")
+			task.State = "polling"
+			return nil
+		}
 	case DoneBotDispatchSeedance:
 		task.Result, err = s.ForwardSeedanceForBilling(ctx, c, account, SeedanceEndpointCreate, "", requestBody)
 		status, body = recorder.Code, recorder.Body.Bytes()
@@ -554,13 +585,15 @@ func (w *apimartSettlementWorker) sendDoneBot(ctx context.Context, task *DoneBot
 func (w *apimartSettlementWorker) pollDoneBot(ctx context.Context, task *DoneBotDispatch, account *Account) error {
 	c, _ := doneBotDispatchContext(ctx, task)
 	var response []byte
-	if task.Protocol == DoneBotDispatchSeedance || task.Protocol == DoneBotDispatchMuse || task.Protocol == DoneBotDispatchMagi {
+	if task.Protocol == DoneBotDispatchSeedance || task.Protocol == DoneBotDispatchMuse || task.Protocol == DoneBotDispatchMagi || task.Protocol == DoneBotDispatchXingAPI {
 		forward := w.service.ForwardSeedanceForBilling
 		endpoint, providerKey := SeedanceEndpointStatus, SeedanceTaskKey(task.ProviderTaskID)
 		if task.Protocol == DoneBotDispatchMuse {
 			forward, endpoint, providerKey = w.service.ForwardMuse, MuseEndpointStatus, MuseTaskKey(task.ProviderTaskID)
 		} else if task.Protocol == DoneBotDispatchMagi {
 			forward, endpoint, providerKey = w.service.ForwardMagi, MagiEndpointStatus, MagiTaskKey(task.ProviderTaskID)
+		} else if task.Protocol == DoneBotDispatchXingAPI {
+			forward, endpoint, providerKey = w.service.ForwardXingAPI, XingAPIEndpointStatus, XingAPITaskKey(task.ProviderTaskID)
 		}
 		result, err := forward(ctx, c, account, endpoint, providerKey, nil)
 		if err != nil {
@@ -570,6 +603,8 @@ func (w *apimartSettlementWorker) pollDoneBot(ctx context.Context, task *DoneBot
 		pending := &GrokVideoPendingBilling{VideoDurationSeconds: task.VideoInfo.DurationSeconds, Model: task.Model, BillingModel: task.BillingModel, OriginalModel: task.Model, UpstreamModel: task.UpstreamModel, VideoResolution: task.VideoInfo.Resolution, VideoInputDurationSeconds: task.VideoInfo.ReferenceVideoDurationSeconds, VideoReference: task.VideoInfo.HasReferenceVideo, CreatedAt: task.CreatedAt.Format(time.RFC3339Nano)}
 		if task.Protocol == DoneBotDispatchMagi {
 			task.Result = MergeMagiCompletion(result, pending, task.TaskID)
+		} else if task.Protocol == DoneBotDispatchXingAPI {
+			task.Result = MergeXingAPICompletion(result, pending, task.TaskID)
 		} else {
 			task.Result = MergeSeedanceCompletion(result, pending, task.TaskID)
 		}
@@ -608,7 +643,7 @@ func (w *apimartSettlementWorker) pollDoneBot(ctx context.Context, task *DoneBot
 	switch strings.ToLower(root.Get("status").String()) {
 	case "failed", "error", "cancelled", "canceled", "expired":
 		diagnostic := DoneBotMediaErrorDiagnostic(http.StatusBadRequest, "", response)
-		if task.Protocol == DoneBotDispatchMuse || task.Protocol == DoneBotDispatchMagi {
+		if task.Protocol == DoneBotDispatchMuse || task.Protocol == DoneBotDispatchMagi || task.Protocol == DoneBotDispatchXingAPI {
 			task.State, task.Diagnostic = "refunding", diagnostic
 			return nil
 		}

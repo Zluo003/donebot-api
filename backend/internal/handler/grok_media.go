@@ -56,7 +56,11 @@ func (h *OpenAIGatewayHandler) GrokVideoContent(c *gin.Context) {
 func (h *OpenAIGatewayHandler) handleGrokMedia(c *gin.Context, endpoint service.GrokMediaEndpoint, requestID string) {
 	platform := service.PlatformGrok
 	noAccountCode, noAccountMessage := "grok_media_no_eligible_account", "No eligible Grok media accounts"
-	if endpoint.IsMagi() {
+	if endpoint.IsXingAPI() {
+		platform = service.PlatformOpenAI
+		noAccountCode, noAccountMessage = "xingapi_no_eligible_account", "No eligible XingAPI accounts"
+		c.Set(middleware2.DoneBotMediaProvider, "xingapi")
+	} else if endpoint.IsMagi() {
 		platform = service.PlatformOpenAI
 		noAccountCode, noAccountMessage = "magi_no_eligible_account", "No eligible Magi accounts"
 		c.Set(middleware2.DoneBotMediaProvider, "magi")
@@ -134,6 +138,13 @@ func (h *OpenAIGatewayHandler) handleGrokMedia(c *gin.Context, endpoint service.
 	}
 	if endpoint == service.MagiEndpointCreate {
 		requestInfo, err = service.ParseMagiRequest(body)
+		if err != nil {
+			h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", err.Error())
+			return
+		}
+	}
+	if endpoint == service.XingAPIEndpointCreate {
+		requestInfo, err = service.ParseXingAPIRequest(body)
 		if err != nil {
 			h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", err.Error())
 			return
@@ -433,6 +444,8 @@ func (h *OpenAIGatewayHandler) handleGrokMedia(c *gin.Context, endpoint service.
 				amount, priced = h.gatewayService.MuseInflightCost(c.Request.Context(), apiKey, routingModel, requestInfo)
 			} else if endpoint.IsMagi() {
 				amount, priced = h.gatewayService.MagiInflightCost(c.Request.Context(), apiKey, routingModel, requestInfo)
+			} else if endpoint.IsXingAPI() {
+				amount, priced = h.gatewayService.XingAPIInflightCost(c.Request.Context(), apiKey, routingModel, requestInfo)
 			}
 			if !priced {
 				h.errorResponse(c, 503, "api_error", "Video requires a configured per-second tariff and a positive submitted duration")
@@ -515,6 +528,8 @@ func (h *OpenAIGatewayHandler) handleGrokMedia(c *gin.Context, endpoint service.
 				protocol = service.DoneBotDispatchMuse
 			} else if endpoint.IsMagi() {
 				protocol = service.DoneBotDispatchMagi
+			} else if endpoint.IsXingAPI() {
+				protocol = service.DoneBotDispatchXingAPI
 			}
 			task, dispatchErr := h.gatewayService.SubmitDoneBotDispatch(requestCtx, apiKey, account, service.DoneBotDispatch{Protocol: protocol, Kind: "video", Model: requestModel, RoutingModel: routingModel, ForwardModel: routingModel, Path: c.Request.URL.Path, ContentType: contentType, Body: body, VideoInfo: requestInfo})
 			releaseAccount()
@@ -539,6 +554,9 @@ func (h *OpenAIGatewayHandler) handleGrokMedia(c *gin.Context, endpoint service.
 			}
 			if endpoint.IsMagi() {
 				return h.gatewayService.ForwardMagi(requestCtx, c, account, endpoint, requestID, body)
+			}
+			if endpoint.IsXingAPI() {
+				return h.gatewayService.ForwardXingAPI(requestCtx, c, account, endpoint, requestID, body)
 			}
 			if endpoint.IsSeedance() {
 				forwardEndpoint := endpoint
@@ -650,7 +668,7 @@ func (h *OpenAIGatewayHandler) handleGrokMedia(c *gin.Context, endpoint service.
 		if isGrokVideoCreateEndpoint(endpoint) && strings.TrimSpace(result.ResponseID) != "" {
 			taskID := result.ResponseID
 			if endpoint.IsNativeVideo() {
-				taskID = strings.TrimPrefix(strings.TrimPrefix(strings.TrimPrefix(taskID, "seedance:"), "muse:"), "magi:")
+				taskID = strings.TrimPrefix(strings.TrimPrefix(strings.TrimPrefix(strings.TrimPrefix(taskID, "seedance:"), "muse:"), "magi:"), "xingapi:")
 			}
 			c.Set(middleware2.DoneBotMediaTaskID, taskID)
 			c.Set(middleware2.DoneBotMediaUsageRequestID, service.StableGrokVideoBillingRequestID(result.ResponseID))
@@ -681,6 +699,8 @@ func (h *OpenAIGatewayHandler) handleGrokMedia(c *gin.Context, endpoint service.
 					provider = "muse"
 				} else if endpoint.IsMagi() {
 					provider = "magi"
+				} else if endpoint.IsXingAPI() {
+					provider = "xingapi"
 				}
 				job := service.APIMartSettlementJob{Provider: provider, TaskID: taskID, UserID: subject.UserID, APIKeyID: apiKey.ID, GroupID: apiKey.Group.ID, AccountID: account.ID, VideoPending: &pending, UserAgent: c.GetHeader("User-Agent"), IPAddress: ip.GetClientIP(c), QuotaPlatform: service.QuotaPlatform(requestCtx, apiKey)}
 				if subscription != nil {
@@ -733,20 +753,26 @@ func (h *OpenAIGatewayHandler) handleGrokMedia(c *gin.Context, endpoint service.
 		}
 		// Status poll OR content download can observe official done+video.url.
 		// Both paths share the same claim key so the customer is charged once.
-		if endpoint == service.SeedanceEndpointStatus || endpoint == service.SeedanceEndpointContent || endpoint == service.MuseEndpointStatus || endpoint == service.MuseEndpointContent || endpoint == service.MagiEndpointStatus || endpoint == service.MagiEndpointContent {
+		if endpoint == service.SeedanceEndpointStatus || endpoint == service.SeedanceEndpointContent || endpoint == service.MuseEndpointStatus || endpoint == service.MuseEndpointContent || endpoint == service.MagiEndpointStatus || endpoint == service.MagiEndpointContent || endpoint == service.XingAPIEndpointStatus || endpoint == service.XingAPIEndpointContent {
 			if err := h.settleSeedanceCompletionBilling(c, reqLog, apiKey, subject, subscription, account, requestID, result); err != nil {
 				h.errorResponse(c, http.StatusServiceUnavailable, "api_error", "Task billing is unavailable; retry task lookup")
 				return
 			}
-			if endpoint == service.SeedanceEndpointContent || endpoint == service.MuseEndpointContent || endpoint == service.MagiEndpointContent {
-				writeContent := h.gatewayService.WriteSeedanceVideoContent
-				if endpoint.IsMuse() {
-					writeContent = h.gatewayService.WriteMuseVideoContent
-				} else if endpoint.IsMagi() {
-					writeContent = h.gatewayService.WriteMagiVideoContent
+			if endpoint == service.SeedanceEndpointContent || endpoint == service.MuseEndpointContent || endpoint == service.MagiEndpointContent || endpoint == service.XingAPIEndpointContent {
+				var contentErr error
+				if endpoint.IsXingAPI() {
+					contentErr = h.gatewayService.WriteXingAPIVideoContent(requestCtx, c, account, strings.TrimPrefix(requestID, "xingapi:"), result, apiKey.ID)
+				} else {
+					writeContent := h.gatewayService.WriteSeedanceVideoContent
+					if endpoint.IsMuse() {
+						writeContent = h.gatewayService.WriteMuseVideoContent
+					} else if endpoint.IsMagi() {
+						writeContent = h.gatewayService.WriteMagiVideoContent
+					}
+					contentErr = writeContent(requestCtx, c, result, apiKey.ID)
 				}
-				if err := writeContent(requestCtx, c, result, apiKey.ID); err != nil && !service.IsResponseCommitted(c) {
-					if errors.Is(err, service.ErrSeedanceVideoNotReady) {
+				if contentErr != nil && !service.IsResponseCommitted(c) {
+					if errors.Is(contentErr, service.ErrSeedanceVideoNotReady) {
 						c.Header("Retry-After", "3")
 						h.errorResponse(c, http.StatusConflict, "video_not_ready", "Video content is not ready")
 					} else {
@@ -787,6 +813,9 @@ func (h *OpenAIGatewayHandler) ensureGrokMediaAccountEligibility(ctx context.Con
 }
 
 func grokMediaRequiredCapability(endpoint service.GrokMediaEndpoint) service.OpenAIEndpointCapability {
+	if endpoint.IsXingAPI() {
+		return service.OpenAIEndpointCapabilityXingAPI
+	}
 	if endpoint.IsMagi() {
 		return service.OpenAIEndpointCapabilityMagi
 	}
@@ -814,7 +843,7 @@ func grokMediaScheduleModel(account *service.Account, routingModel string, resul
 
 func isGrokVideoCreateEndpoint(endpoint service.GrokMediaEndpoint) bool {
 	switch endpoint {
-	case service.MagiEndpointCreate, service.MuseEndpointCreate, service.SeedanceEndpointCreate, service.GrokMediaEndpointVideosGenerations,
+	case service.XingAPIEndpointCreate, service.MagiEndpointCreate, service.MuseEndpointCreate, service.SeedanceEndpointCreate, service.GrokMediaEndpointVideosGenerations,
 		service.GrokMediaEndpointVideosEdits,
 		service.GrokMediaEndpointVideosExtensions:
 		return true

@@ -424,7 +424,7 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 		usageLog.VideoCount = result.VideoCount
 		usageLog.VideoResolution = optionalTrimmedStringPtr(NormalizeVideoBillingResolutionOrDefault(result.VideoResolution))
 		videoDurationSeconds := NormalizeVideoBillingDurationSecondsOrDefault(result.VideoDurationSeconds)
-		if strings.HasPrefix(result.ResponseID, "seedance:") || strings.HasPrefix(result.ResponseID, "muse:") || strings.HasPrefix(result.ResponseID, "magi:") {
+		if strings.HasPrefix(result.ResponseID, "seedance:") || strings.HasPrefix(result.ResponseID, "muse:") || strings.HasPrefix(result.ResponseID, "magi:") || strings.HasPrefix(result.ResponseID, "xingapi:") {
 			videoDurationSeconds = int(math.Ceil(result.VideoActualDurationSeconds))
 			usageLog.VideoResolution = optionalTrimmedStringPtr(result.VideoResolution)
 		}
@@ -627,6 +627,9 @@ func (s *OpenAIGatewayService) calculateOpenAIRecordUsageCost(
 	}
 	if result != nil && strings.HasPrefix(result.ResponseID, "magi:") {
 		return s.calculateMagiVideoCost(ctx, billingModel, apiKey, result, videoMultiplier)
+	}
+	if result != nil && strings.HasPrefix(result.ResponseID, "xingapi:") {
+		return s.calculateXingAPIVideoCost(ctx, billingModel, apiKey, result, videoMultiplier)
 	}
 	if result != nil && strings.HasPrefix(result.ResponseID, "seedance:") {
 		return s.calculateSeedanceVideoCost(ctx, billingModel, apiKey, result, videoMultiplier)

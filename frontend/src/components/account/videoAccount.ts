@@ -3,11 +3,13 @@ import type { Account } from '@/types'
 export const VIDEO_ACCOUNT_PROVIDERS = [
   { id: 'seedance', label: 'Seedance', baseURL: 'https://api.newtoken.club' },
   { id: 'muse', label: 'Muse', baseURL: 'https://token.secure-skill.com' },
-  { id: 'magi', label: 'Magi 2', baseURL: 'https://token.secure-skill.com' }
+  { id: 'magi', label: 'Magi 2', baseURL: 'https://token.secure-skill.com' },
+  { id: 'xingapi', label: 'XingAPI', baseURL: 'https://xingapi.top' }
 ] as const
 export type VideoAccountProvider = typeof VIDEO_ACCOUNT_PROVIDERS[number]['id']
 
 export const MAGI_UPSTREAM_MODELS = ['magi-2', 'magi-2-times'] as const
+export const HAPPYWAN_SPEC_MODELS = ['happywan', 'happywan-prime'] as const
 
 export const SEEDANCE_RESOLUTIONS = ['480p', '720p', '1080p', '4k'] as const
 export const SEEDANCE_25_FLASH = 'doubao-seedance-2-5-flash-261115'
@@ -55,10 +57,21 @@ export function createMagiModelMappings(credentials: Record<string, unknown> = {
   return Object.entries(mapping).map(([downstream, upstream]) => ({ enabled: true, downstream, upstream, spec: '' }))
 }
 
+export function createXingAPIModelMappings(credentials: Record<string, unknown> = {}): VideoModelMapping[] {
+  const mapping = stringRecord(credentials.model_mapping)
+  if (!Object.keys(mapping).length) return [{ enabled: true, downstream: 'happywan', upstream: 'happywan', spec: '' }]
+  return Object.entries(mapping).map(([downstream, upstream]) => ({ enabled: true, downstream, upstream, spec: '' }))
+}
+
+export function isHappyWanModelName(name: string): boolean {
+  const normalized = name.trim().toLowerCase()
+  return HAPPYWAN_SPEC_MODELS.includes(normalized as typeof HAPPYWAN_SPEC_MODELS[number])
+}
+
 export function getVideoAccountProvider(account: Pick<Account, 'platform' | 'type' | 'credentials'>): VideoAccountProvider | null {
   const capabilities = account.credentials?.openai_capabilities
   if (account.platform !== 'openai' || account.type !== 'apikey' || !Array.isArray(capabilities) || capabilities.length !== 1) return null
-  return capabilities[0] === 'seedance' || capabilities[0] === 'muse' || capabilities[0] === 'magi' ? capabilities[0] : null
+  return capabilities[0] === 'seedance' || capabilities[0] === 'muse' || capabilities[0] === 'magi' || capabilities[0] === 'xingapi' ? capabilities[0] : null
 }
 
 export function isVideoAccount(account: Pick<Account, 'platform' | 'type' | 'credentials'>): boolean {
