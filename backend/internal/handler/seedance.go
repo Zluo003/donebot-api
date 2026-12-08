@@ -8,9 +8,12 @@ import (
 	"strings"
 	"time"
 
+	pkghttputil "github.com/Wei-Shaw/sub2api/internal/pkg/httputil"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/requestmodel"
 	middleware "github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
+	"github.com/tidwall/gjson"
 	"go.uber.org/zap"
 )
 
@@ -27,6 +30,30 @@ func (h *OpenAIGatewayHandler) SeedanceTasks(c *gin.Context) {
 	if !ok || key.Group == nil || (key.Group.Platform != service.PlatformOpenAI && key.Group.Platform != service.PlatformComposite) {
 		h.errorResponse(c, http.StatusForbidden, "permission_error", "Seedance requires an OpenAI or composite group")
 		return
+	}
+	if c.Request.Method == http.MethodPost && h.gatewayService != nil {
+		body, err := pkghttputil.ReadRequestBodyWithPrealloc(c.Request)
+		if err != nil {
+			if maxErr, ok := extractMaxBytesError(err); ok {
+				h.errorResponse(c, http.StatusRequestEntityTooLarge, "invalid_request_error", buildBodyTooLargeMessage(maxErr.Limit))
+			} else {
+				h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", "Failed to read request body")
+			}
+			return
+		}
+		requestmodel.ResetRequestBody(c.Request, body)
+		if happywan, routeErr := h.gatewayService.IsXingAPIVideoRequest(c.Request.Context(), key, gjson.GetBytes(body, "model").String()); routeErr != nil {
+			h.errorResponse(c, http.StatusServiceUnavailable, "api_error", "Video routing is unavailable")
+			return
+		} else if happywan {
+			h.XingAPITasks(c)
+			return
+		}
+	}
+	if c.Request.Method == http.MethodGet && h.gatewayService != nil {
+		if h.serveXingAPITask(c, false) {
+			return
+		}
 	}
 	endpoint := service.SeedanceEndpointCreate
 	setActualUpstreamEndpoint(c, EndpointSeedanceTasks)

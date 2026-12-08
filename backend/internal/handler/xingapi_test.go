@@ -155,3 +155,73 @@ func TestXingAPIUnifiedMediaCreateAndRejectsInvalid(t *testing.T) {
 		slots.assertReleased(t)
 	}
 }
+
+func TestHappyWanNewTokenUnifiedAndNativeArkRoutes(t *testing.T) {
+	// 1. Unified donebot.media.v1 first_last_frame forwards explicit roles to NewToken Ark endpoint
+	h, slots, _, upstream := newGrokMediaSlotHandler(t, false, false, service.PlatformOpenAI, "happywan-newtoken")
+	var forwarded string
+	var upstreamPath string
+	upstream.call = func(req *http.Request, _ int64) (*http.Response, error) {
+		upstreamPath = req.URL.Path
+		body, err := io.ReadAll(req.Body)
+		require.NoError(t, err)
+		forwarded = string(body)
+		return &http.Response{
+			StatusCode: 200,
+			Header:     http.Header{"Content-Type": {"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(`{"id":"task_hw_nt_u","status":"queued"}`)),
+		}, nil
+	}
+	c, w := xingAPIHandlerContext(http.MethodPost, "")
+	c.Request.Body = io.NopCloser(strings.NewReader(`{"protocol":"donebot.media.v1","model":"happywan","mode":"first_last_frame","prompt":"morph","duration":6,"resolution":"720p","aspect_ratio":"16:9","references":[{"type":"image","role":"first_frame","url":"https://assets.invalid/f.jpg"},{"type":"image","role":"last_frame","url":"https://assets.invalid/l.jpg"}]}`))
+	h.DoneBotVideoGeneration(c)
+	require.Equal(t, http.StatusAccepted, w.Code, w.Body.String())
+	require.Equal(t, "/api/v3/contents/generations/tasks", upstreamPath)
+	require.Contains(t, forwarded, `"role":"first_frame"`)
+	require.Contains(t, forwarded, `"role":"last_frame"`)
+	slots.assertReleased(t)
+
+	// 2. Native Ark /api/v3/contents/generations/tasks create & status poll return Ark "succeeded" status
+	h2, slots2, bindings2, upstream2 := newGrokMediaSlotHandler(t, false, false, service.PlatformOpenAI, "happywan-newtoken")
+	upstream2.call = func(req *http.Request, _ int64) (*http.Response, error) {
+		if req.Method == http.MethodPost {
+			require.Equal(t, "/api/v3/contents/generations/tasks", req.URL.Path)
+			return &http.Response{
+				StatusCode: 200,
+				Header:     http.Header{"Content-Type": {"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(`{"id":"task_hw_ark","status":"queued"}`)),
+			}, nil
+		}
+		require.Equal(t, "/api/v3/contents/generations/tasks/task_hw_ark", req.URL.Path)
+		return &http.Response{
+			StatusCode: 200,
+			Header:     http.Header{"Content-Type": {"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(`{"id":"task_hw_ark","model":"happywan","status":"succeeded","content":{"video_url":"https://cdn.example.com/hw.mp4"},"usage":{"completion_tokens":60000,"total_tokens":60000}}`)),
+		}, nil
+	}
+	cArk, wArk := xingAPIHandlerContext(http.MethodPost, "")
+	cArk.Request = httptest.NewRequest(http.MethodPost, "/api/v3/contents/generations/tasks", strings.NewReader(`{"model":"happywan","content":[{"type":"text","text":"waves"}],"duration":6,"resolution":"720p","ratio":"16:9"}`))
+	h2.SeedanceTasks(cArk)
+	require.Equal(t, http.StatusOK, wArk.Code, wArk.Body.String())
+	require.Contains(t, wArk.Body.String(), `"id":"task_hw_ark"`)
+	require.NotEmpty(t, bindings2.pending)
+
+	cStatus, wStatus := xingAPIHandlerContext(http.MethodGet, "")
+	cStatus.Request = httptest.NewRequest(http.MethodGet, "/api/v3/contents/generations/tasks/task_hw_ark", nil)
+	cStatus.Params = gin.Params{{Key: "task_id", Value: "task_hw_ark"}}
+	h2.SeedanceTasks(cStatus)
+	require.Equal(t, http.StatusOK, wStatus.Code, wStatus.Body.String())
+	require.Contains(t, wStatus.Body.String(), `"status":"succeeded"`)
+	require.Contains(t, wStatus.Body.String(), `"https://cdn.example.com/hw.mp4"`)
+
+	// Non-owner cannot inspect HappyWan task on Ark route
+	cOther, wOther := xingAPIHandlerContext(http.MethodGet, "")
+	cOther.Set(string(middleware.ContextKeyUser), middleware.AuthSubject{UserID: 999})
+	cOther.Request = httptest.NewRequest(http.MethodGet, "/api/v3/contents/generations/tasks/task_hw_ark", nil)
+	cOther.Params = gin.Params{{Key: "task_id", Value: "task_hw_ark"}}
+	before := upstream2.calls
+	h2.SeedanceTasks(cOther)
+	require.Equal(t, http.StatusNotFound, wOther.Code, wOther.Body.String())
+	require.Equal(t, before, upstream2.calls)
+	slots2.assertReleased(t)
+}

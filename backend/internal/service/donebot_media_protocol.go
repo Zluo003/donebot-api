@@ -229,17 +229,15 @@ func ConvertUnifiedMedia(body []byte, kind, native string) ([]byte, string, erro
 			out["generate_audio"] = true
 			switch r.Mode {
 			case "first_frame":
-				out["images"] = []string{r.References[0].URL}
+				out["first_frame_url"] = r.References[0].URL
 			case "first_last_frame":
-				var firstURL, lastURL string
 				for _, ref := range r.References {
 					if ref.Role == "first_frame" {
-						firstURL = ref.URL
+						out["first_frame_url"] = ref.URL
 					} else if ref.Role == "last_frame" {
-						lastURL = ref.URL
+						out["last_frame_url"] = ref.URL
 					}
 				}
-				out["images"] = []string{firstURL, lastURL}
 			case "reference":
 				var images, videos, audios []string
 				for _, ref := range r.References {
@@ -267,7 +265,7 @@ func ConvertUnifiedMedia(body []byte, kind, native string) ([]byte, string, erro
 			}
 			if r.OutputFormat != "" {
 				if r.OutputFormat != "mp4" {
-					return nil, "", fmt.Errorf("only MP4 output is supported by HappyWan via XingAPI")
+					return nil, "", fmt.Errorf("only MP4 output is supported by HappyWan")
 				}
 				delete(out, "output_format")
 			}

@@ -4,9 +4,15 @@ export const VIDEO_ACCOUNT_PROVIDERS = [
   { id: 'seedance', label: 'Seedance', baseURL: 'https://api.newtoken.club' },
   { id: 'muse', label: 'Muse', baseURL: 'https://token.secure-skill.com' },
   { id: 'magi', label: 'Magi 2', baseURL: 'https://token.secure-skill.com' },
-  { id: 'xingapi', label: 'XingAPI', baseURL: 'https://xingapi.top' }
+  { id: 'happywan', label: 'HappyWan', baseURL: 'https://api.newtoken.club' }
 ] as const
 export type VideoAccountProvider = typeof VIDEO_ACCOUNT_PROVIDERS[number]['id']
+
+export const HAPPYWAN_UPSTREAM_ADAPTERS = [
+  { id: 'newtoken', label: 'NewToken', baseURL: 'https://api.newtoken.club' },
+  { id: 'xingapi', label: 'XingAPI', baseURL: 'https://xingapi.top' }
+] as const
+export type HappyWanUpstreamAdapter = typeof HAPPYWAN_UPSTREAM_ADAPTERS[number]['id']
 
 export const MAGI_UPSTREAM_MODELS = ['magi-2', 'magi-2-times'] as const
 export const HAPPYWAN_SPEC_MODELS = ['happywan', 'happywan-prime'] as const
@@ -57,10 +63,26 @@ export function createMagiModelMappings(credentials: Record<string, unknown> = {
   return Object.entries(mapping).map(([downstream, upstream]) => ({ enabled: true, downstream, upstream, spec: '' }))
 }
 
-export function createXingAPIModelMappings(credentials: Record<string, unknown> = {}): VideoModelMapping[] {
+export function createHappyWanModelMappings(credentials: Record<string, unknown> = {}): VideoModelMapping[] {
   const mapping = stringRecord(credentials.model_mapping)
   if (!Object.keys(mapping).length) return [{ enabled: true, downstream: 'happywan', upstream: 'happywan', spec: '' }]
   return Object.entries(mapping).map(([downstream, upstream]) => ({ enabled: true, downstream, upstream, spec: '' }))
+}
+
+export function resolveHappyWanUpstreamAdapter(credentials: Record<string, unknown> = {}): HappyWanUpstreamAdapter {
+  const configured = typeof credentials.upstream_adapter === 'string' ? credentials.upstream_adapter.trim().toLowerCase() : ''
+  if (configured === 'xingapi' || configured === 'newtoken') return configured
+  const capabilities = credentials.openai_capabilities
+  if (Array.isArray(capabilities) && capabilities.includes('xingapi') && !capabilities.includes('happywan')) return 'xingapi'
+  const baseURL = typeof credentials.base_url === 'string' ? credentials.base_url.trim() : ''
+  if (baseURL) {
+    try {
+      if (new URL(baseURL).hostname.toLowerCase().includes('xingapi')) return 'xingapi'
+    } catch {
+      // Ignore malformed stored base URL and fall back to default adapter.
+    }
+  }
+  return 'newtoken'
 }
 
 export function isHappyWanModelName(name: string): boolean {
@@ -71,7 +93,8 @@ export function isHappyWanModelName(name: string): boolean {
 export function getVideoAccountProvider(account: Pick<Account, 'platform' | 'type' | 'credentials'>): VideoAccountProvider | null {
   const capabilities = account.credentials?.openai_capabilities
   if (account.platform !== 'openai' || account.type !== 'apikey' || !Array.isArray(capabilities) || capabilities.length !== 1) return null
-  return capabilities[0] === 'seedance' || capabilities[0] === 'muse' || capabilities[0] === 'magi' || capabilities[0] === 'xingapi' ? capabilities[0] : null
+  if (capabilities[0] === 'happywan' || capabilities[0] === 'xingapi') return 'happywan'
+  return capabilities[0] === 'seedance' || capabilities[0] === 'muse' || capabilities[0] === 'magi' ? capabilities[0] : null
 }
 
 export function isVideoAccount(account: Pick<Account, 'platform' | 'type' | 'credentials'>): boolean {

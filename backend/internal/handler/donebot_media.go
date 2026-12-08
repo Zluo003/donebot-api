@@ -86,7 +86,7 @@ func (h *OpenAIGatewayHandler) dispatchDoneBotVideo(c *gin.Context, grok gin.Han
 	}
 	if xingapi {
 		if c.Request.URL.Path != "/v1/videos" && c.Request.URL.Path != "/v1/videos/generations" && c.Request.URL.Path != "/videos" && c.Request.URL.Path != "/videos/generations" {
-			h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", "HappyWan via XingAPI supports video generation only")
+			h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", "HappyWan supports video generation only")
 			return
 		}
 		h.XingAPITasks(c)

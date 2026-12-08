@@ -1832,7 +1832,7 @@ func (s *defaultOpenAIAccountScheduler) isAccountRequestCompatibleReason(ctx con
 	if req.RequiredCapability == OpenAIEndpointCapabilityMagi && !account.SupportsMagiModel(req.RequestedModel) {
 		return false, "model_not_supported"
 	}
-	if req.RequiredCapability == OpenAIEndpointCapabilityXingAPI && !account.SupportsXingAPIModel(req.RequestedModel) {
+	if (req.RequiredCapability == OpenAIEndpointCapabilityHappyWan || req.RequiredCapability == OpenAIEndpointCapabilityXingAPI) && !account.SupportsHappyWanModel(req.RequestedModel) {
 		return false, "model_not_supported"
 	}
 	// 分组利润控制：不合格账号在候选过滤与抢槽后终检阶段即被排除，

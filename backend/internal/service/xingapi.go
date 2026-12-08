@@ -23,18 +23,22 @@ import (
 )
 
 const (
-	OpenAIEndpointCapabilityXingAPI OpenAIEndpointCapability = "xingapi"
-	XingAPIEndpointCreate           GrokMediaEndpoint        = "xingapi_create"
-	XingAPIEndpointStatus           GrokMediaEndpoint        = "xingapi_status"
-	XingAPIEndpointContent          GrokMediaEndpoint        = "xingapi_content"
-	happyWanMinDurationSeconds                               = 2
-	happyWanMaxDurationSeconds                               = 45
-	happyWanMaxPromptRunes                                   = 25000
-	happyWanMaxReferenceImages                               = 50
-	happyWanMaxReferenceVideos                               = 10
-	happyWanMaxReferenceAudios                               = 10
-	happyWanMaxReferenceTotal                                = 70
-	xingAPIMaxRedirects                                      = 5
+	OpenAIEndpointCapabilityHappyWan     OpenAIEndpointCapability = "happywan"
+	OpenAIEndpointCapabilityXingAPI      OpenAIEndpointCapability = "xingapi"
+	HappyWanUpstreamAdapterCredentialKey                          = "upstream_adapter"
+	HappyWanAdapterNewToken                                       = "newtoken"
+	HappyWanAdapterXingAPI                                        = "xingapi"
+	XingAPIEndpointCreate                GrokMediaEndpoint        = "xingapi_create"
+	XingAPIEndpointStatus                GrokMediaEndpoint        = "xingapi_status"
+	XingAPIEndpointContent               GrokMediaEndpoint        = "xingapi_content"
+	happyWanMinDurationSeconds                                    = 2
+	happyWanMaxDurationSeconds                                    = 45
+	happyWanMaxPromptRunes                                        = 25000
+	happyWanMaxReferenceImages                                    = 50
+	happyWanMaxReferenceVideos                                    = 10
+	happyWanMaxReferenceAudios                                    = 10
+	happyWanMaxReferenceTotal                                     = 70
+	xingAPIMaxRedirects                                           = 5
 )
 
 var (
@@ -53,25 +57,65 @@ func IsHappyWanModel(model string) bool {
 	return strings.EqualFold(trimmed, "happywan") || strings.EqualFold(trimmed, "happywan-prime")
 }
 
-// XingAPISpecModelForAccount binds XingAPI accounts strictly to recognized
-// HappyWan models (matching either downstream or mapped upstream model name)
-// so unrelated text or Seedance models never route through the XingAPI adapter.
-func XingAPISpecModelForAccount(a *Account, model string) string {
-	if a == nil || !a.SupportsOpenAIEndpointCapability(OpenAIEndpointCapabilityXingAPI) || !a.IsModelSupported(model) {
+// HappyWanUpstreamAdapter resolves which upstream protocol an account uses for
+// HappyWan tasks. Legacy accounts stored only openai_capabilities=["xingapi"]
+// without upstream_adapter and keep routing through XingAPI.
+func (a *Account) HappyWanUpstreamAdapter() string {
+	if a == nil {
+		return HappyWanAdapterNewToken
+	}
+	switch strings.ToLower(strings.TrimSpace(a.GetCredential(HappyWanUpstreamAdapterCredentialKey))) {
+	case HappyWanAdapterXingAPI:
+		return HappyWanAdapterXingAPI
+	case HappyWanAdapterNewToken:
+		return HappyWanAdapterNewToken
+	}
+	configured, _ := a.openAIEndpointCapabilitySet()
+	if configured[string(OpenAIEndpointCapabilityXingAPI)] && !configured[string(OpenAIEndpointCapabilityHappyWan)] {
+		return HappyWanAdapterXingAPI
+	}
+	if parsed, err := url.Parse(strings.TrimSpace(a.GetCredential("base_url"))); err == nil && strings.Contains(strings.ToLower(parsed.Hostname()), "xingapi") {
+		return HappyWanAdapterXingAPI
+	}
+	return HappyWanAdapterNewToken
+}
+
+// HappyWanSpecModelForAccount binds HappyWan accounts to recognized HappyWan
+// models so unrelated text or Seedance models never route through this adapter.
+func HappyWanSpecModelForAccount(a *Account, model string) string {
+	if a == nil || !a.SupportsOpenAIEndpointCapability(OpenAIEndpointCapabilityHappyWan) || !a.IsModelSupported(model) {
 		return ""
 	}
-	if IsHappyWanModel(a.GetMappedModel(model)) || IsHappyWanModel(model) {
+	upstream := a.GetMappedModel(model)
+	if a.HappyWanUpstreamAdapter() == HappyWanAdapterNewToken {
+		if IsHappyWanModel(upstream) {
+			return "happywan"
+		}
+		return ""
+	}
+	if IsHappyWanModel(upstream) || IsHappyWanModel(model) {
 		return "happywan"
 	}
 	return ""
 }
 
+func (a *Account) SupportsHappyWanModel(model string) bool {
+	return HappyWanSpecModelForAccount(a, model) != ""
+}
+
+func XingAPISpecModelForAccount(a *Account, model string) string {
+	return HappyWanSpecModelForAccount(a, model)
+}
+
 func (a *Account) SupportsXingAPIModel(model string) bool {
-	return XingAPISpecModelForAccount(a, model) != ""
+	return a.SupportsHappyWanModel(model)
 }
 
 func (s *OpenAIGatewayService) IsXingAPIVideoRequest(ctx context.Context, key *APIKey, model string) (bool, error) {
 	if s == nil || key == nil || key.Group == nil || (key.Group.Platform != PlatformOpenAI && key.Group.Platform != PlatformComposite) || strings.TrimSpace(model) == "" {
+		return false, nil
+	}
+	if s.accountRepo == nil && s.schedulerSnapshot == nil {
 		return false, nil
 	}
 	mapping, _ := s.ResolveChannelMappingAndRestrict(ctx, key.GroupID, model)
@@ -83,7 +127,7 @@ func (s *OpenAIGatewayService) IsXingAPIVideoRequest(ctx context.Context, key *A
 		return false, err
 	}
 	for i := range accounts {
-		if accounts[i].SupportsXingAPIModel(mapping.MappedModel) {
+		if accounts[i].SupportsHappyWanModel(mapping.MappedModel) {
 			return true, nil
 		}
 	}
@@ -93,6 +137,8 @@ func (s *OpenAIGatewayService) IsXingAPIVideoRequest(ctx context.Context, key *A
 type xingAPIParsedRequest struct {
 	info          GrokMediaRequestInfo
 	ratio         string
+	firstFrame    string
+	lastFrame     string
 	images        []string
 	videos        []string
 	audios        []string
@@ -102,7 +148,7 @@ type xingAPIParsedRequest struct {
 	seed          int64
 }
 
-// ParseXingAPIRequest validates explicit HappyWan/XingAPI video fields for routing and metering.
+// ParseXingAPIRequest validates explicit HappyWan video fields for routing and metering.
 func ParseXingAPIRequest(body []byte) (GrokMediaRequestInfo, error) {
 	parsed, err := parseXingAPIRequestFull(body)
 	return parsed.info, err
@@ -112,21 +158,14 @@ func parseXingAPIRequestFull(body []byte) (xingAPIParsedRequest, error) {
 	var parsed xingAPIParsedRequest
 	parsed.info = GrokMediaRequestInfo{N: 1}
 	if err := validateDoneBotNativeJSON(body, true); err != nil {
-		return parsed, fmt.Errorf("xingapi video requires a JSON object")
+		return parsed, fmt.Errorf("happywan video requires a JSON object")
 	}
 	root := gjson.ParseBytes(body)
-	model, prompt := root.Get("model"), root.Get("prompt")
+	model := root.Get("model")
 	if model.Type != gjson.String || strings.TrimSpace(model.String()) == "" {
 		return parsed, fmt.Errorf("model is required")
 	}
-	if prompt.Type != gjson.String || strings.TrimSpace(prompt.String()) == "" {
-		return parsed, fmt.Errorf("prompt_required")
-	}
-	if utf8.RuneCountInString(prompt.String()) > happyWanMaxPromptRunes {
-		return parsed, fmt.Errorf("prompt exceeds %d characters", happyWanMaxPromptRunes)
-	}
 	parsed.info.Model = strings.TrimSpace(model.String())
-	parsed.info.Prompt = prompt.String()
 
 	resField := root.Get("resolution")
 	if !resField.Exists() || resField.Type != gjson.String {
@@ -151,12 +190,12 @@ func parseXingAPIRequestFull(body []byte) (xingAPIParsedRequest, error) {
 	parsed.ratio = ratio
 
 	if v := root.Get("stream"); v.Exists() && v.Type != gjson.False {
-		return parsed, fmt.Errorf("xingapi video does not support streaming")
+		return parsed, fmt.Errorf("happywan video does not support streaming")
 	}
 
 	if v := root.Get("output_format"); v.Exists() && v.Type != gjson.Null {
 		if v.Type != gjson.String || !strings.EqualFold(strings.TrimSpace(v.String()), "mp4") {
-			return parsed, fmt.Errorf("only MP4 output is supported by HappyWan via XingAPI")
+			return parsed, fmt.Errorf("only MP4 output is supported by HappyWan")
 		}
 	}
 
@@ -189,51 +228,92 @@ func parseXingAPIRequestFull(body []byte) (xingAPIParsedRequest, error) {
 		parsed.seed = seed
 	}
 
-	firstFrame, err := parseMagiFrameURL(root, []string{"first_frame_url", "first_frame", "first_image_url"})
-	if err != nil {
-		return parsed, err
-	}
-	lastFrame, err := parseMagiFrameURL(root, []string{"last_frame_url", "last_frame", "end_frame_url", "last_image_url"})
-	if err != nil {
-		return parsed, err
-	}
+	var promptText string
+	var firstFrame, lastFrame string
+	var images, videos, audios []string
 
-	mediaCount, mediaImages, mediaVideos, mediaAudios, mediaFirst, mediaLast, err := parseXingAPIMediaField(root)
-	if err != nil {
-		return parsed, err
-	}
-	if mediaFirst != "" {
-		if firstFrame != "" {
-			return parsed, fmt.Errorf("duplicate first_frame_url")
+	contentField := root.Get("content")
+	if contentField.Exists() && contentField.Type != gjson.Null {
+		if promptField := root.Get("prompt"); promptField.Exists() && promptField.Type != gjson.Null {
+			return parsed, fmt.Errorf("content cannot be combined with prompt")
 		}
-		firstFrame = mediaFirst
-	}
-	if mediaLast != "" {
-		if lastFrame != "" {
-			return parsed, fmt.Errorf("duplicate last_frame_url")
+		for _, conflict := range []string{
+			"media",
+			"first_frame_url", "first_frame", "first_image_url",
+			"last_frame_url", "last_frame", "end_frame_url", "last_image_url",
+			"images", "image_urls", "image_url", "reference_images",
+			"videos", "video_urls", "video_url", "reference_videos",
+			"audios", "audio_urls", "audio_url", "reference_audios",
+		} {
+			if f := root.Get(conflict); f.Exists() && f.Type != gjson.Null {
+				return parsed, fmt.Errorf("content cannot be combined with %s", conflict)
+			}
 		}
-		lastFrame = mediaLast
+		promptText, images, videos, audios, firstFrame, lastFrame, err = parseHappyWanContentField(contentField)
+		if err != nil {
+			return parsed, err
+		}
+	} else {
+		prompt := root.Get("prompt")
+		if prompt.Type != gjson.String || strings.TrimSpace(prompt.String()) == "" {
+			return parsed, fmt.Errorf("prompt_required")
+		}
+		promptText = prompt.String()
+
+		firstFrame, err = parseMagiFrameURL(root, []string{"first_frame_url", "first_frame", "first_image_url"})
+		if err != nil {
+			return parsed, err
+		}
+		lastFrame, err = parseMagiFrameURL(root, []string{"last_frame_url", "last_frame", "end_frame_url", "last_image_url"})
+		if err != nil {
+			return parsed, err
+		}
+
+		mediaCount, mediaImages, mediaVideos, mediaAudios, mediaFirst, mediaLast, err := parseXingAPIMediaField(root)
+		if err != nil {
+			return parsed, err
+		}
+		if mediaFirst != "" {
+			if firstFrame != "" {
+				return parsed, fmt.Errorf("duplicate first_frame_url")
+			}
+			firstFrame = mediaFirst
+		}
+		if mediaLast != "" {
+			if lastFrame != "" {
+				return parsed, fmt.Errorf("duplicate last_frame_url")
+			}
+			lastFrame = mediaLast
+		}
+
+		shortImgs, err := parseMagiShorthandURLs(root, []string{"images", "image_urls", "image_url", "reference_images"})
+		if err != nil {
+			return parsed, err
+		}
+		shortVideos, err := parseMagiShorthandURLs(root, []string{"videos", "video_urls", "video_url", "reference_videos"})
+		if err != nil {
+			return parsed, err
+		}
+		shortAudios, err := parseMagiShorthandURLs(root, []string{"audios", "audio_urls", "audio_url", "reference_audios"})
+		if err != nil {
+			return parsed, err
+		}
+		if mediaCount > 0 && (len(shortImgs) > 0 || len(shortVideos) > 0 || len(shortAudios) > 0) {
+			return parsed, fmt.Errorf("media cannot be combined with shorthand reference fields")
+		}
+
+		images = append(mediaImages, shortImgs...)
+		videos = append(mediaVideos, shortVideos...)
+		audios = append(mediaAudios, shortAudios...)
 	}
 
-	shortImgs, err := parseMagiShorthandURLs(root, []string{"images", "image_urls", "image_url", "reference_images"})
-	if err != nil {
-		return parsed, err
+	if strings.TrimSpace(promptText) == "" {
+		return parsed, fmt.Errorf("prompt_required")
 	}
-	shortVideos, err := parseMagiShorthandURLs(root, []string{"videos", "video_urls", "video_url", "reference_videos"})
-	if err != nil {
-		return parsed, err
+	if utf8.RuneCountInString(promptText) > happyWanMaxPromptRunes {
+		return parsed, fmt.Errorf("prompt exceeds %d characters", happyWanMaxPromptRunes)
 	}
-	shortAudios, err := parseMagiShorthandURLs(root, []string{"audios", "audio_urls", "audio_url", "reference_audios"})
-	if err != nil {
-		return parsed, err
-	}
-	if mediaCount > 0 && (len(shortImgs) > 0 || len(shortVideos) > 0 || len(shortAudios) > 0) {
-		return parsed, fmt.Errorf("media cannot be combined with shorthand reference fields")
-	}
-
-	images := append(mediaImages, shortImgs...)
-	videos := append(mediaVideos, shortVideos...)
-	audios := append(mediaAudios, shortAudios...)
+	parsed.info.Prompt = promptText
 
 	if lastFrame != "" && firstFrame == "" {
 		return parsed, fmt.Errorf("last_frame_url requires first_frame_url")
@@ -241,15 +321,16 @@ func parseXingAPIRequestFull(body []byte) (xingAPIParsedRequest, error) {
 	if (firstFrame != "" || lastFrame != "") && (len(images) > 0 || len(videos) > 0 || len(audios) > 0) {
 		return parsed, fmt.Errorf("first_frame_url and last_frame_url cannot be combined with reference media")
 	}
-	if firstFrame != "" {
-		images = append(images, firstFrame)
-		if lastFrame != "" {
-			images = append(images, lastFrame)
-		}
-	}
 
-	refTotal := len(images) + len(videos) + len(audios)
-	if len(images) > happyWanMaxReferenceImages {
+	imageCount := len(images)
+	if firstFrame != "" {
+		imageCount++
+	}
+	if lastFrame != "" {
+		imageCount++
+	}
+	refTotal := imageCount + len(videos) + len(audios)
+	if imageCount > happyWanMaxReferenceImages {
 		return parsed, fmt.Errorf("reference images support at most %d items", happyWanMaxReferenceImages)
 	}
 	if len(videos) > happyWanMaxReferenceVideos {
@@ -262,12 +343,113 @@ func parseXingAPIRequestFull(body []byte) (xingAPIParsedRequest, error) {
 		return parsed, fmt.Errorf("reference media supports at most %d items in total", happyWanMaxReferenceTotal)
 	}
 
+	parsed.firstFrame = firstFrame
+	parsed.lastFrame = lastFrame
 	parsed.images = images
 	parsed.videos = videos
 	parsed.audios = audios
-	parsed.info.InputImageURLs = append([]string(nil), images...)
+	if firstFrame != "" {
+		parsed.info.InputImageURLs = append(parsed.info.InputImageURLs, firstFrame)
+		if lastFrame != "" {
+			parsed.info.InputImageURLs = append(parsed.info.InputImageURLs, lastFrame)
+		}
+	} else {
+		parsed.info.InputImageURLs = append([]string(nil), images...)
+	}
 	parsed.info.HasReferenceVideo = len(videos) > 0
 	return parsed, nil
+}
+
+func parseHappyWanContentField(content gjson.Result) (string, []string, []string, []string, string, string, error) {
+	if !content.IsArray() || len(content.Array()) == 0 {
+		return "", nil, nil, nil, "", "", fmt.Errorf("content must be a non-empty array")
+	}
+	var texts, images, videos, audios []string
+	firstFrame, lastFrame := "", ""
+	for _, item := range content.Array() {
+		if !item.IsObject() {
+			return "", nil, nil, nil, "", "", fmt.Errorf("content entries must be objects")
+		}
+		itemType := item.Get("type")
+		if itemType.Type != gjson.String {
+			return "", nil, nil, nil, "", "", fmt.Errorf("unsupported content type")
+		}
+		switch itemType.String() {
+		case "text":
+			textField := item.Get("text")
+			if textField.Type != gjson.String {
+				return "", nil, nil, nil, "", "", fmt.Errorf("content text must be a string")
+			}
+			if strings.TrimSpace(textField.String()) != "" {
+				texts = append(texts, textField.String())
+			}
+		case "image_url":
+			uField := item.Get("image_url.url")
+			if uField.Type != gjson.String {
+				return "", nil, nil, nil, "", "", fmt.Errorf("media url must be http or https")
+			}
+			u, err := magiMediaURL(uField.String())
+			if err != nil {
+				return "", nil, nil, nil, "", "", err
+			}
+			role := ""
+			if roleField := item.Get("role"); roleField.Exists() && roleField.Type != gjson.Null {
+				if roleField.Type != gjson.String {
+					return "", nil, nil, nil, "", "", fmt.Errorf("invalid image role")
+				}
+				role = strings.ToLower(strings.TrimSpace(roleField.String()))
+			}
+			switch role {
+			case "", "reference_image":
+				images = append(images, u)
+			case "first_frame":
+				if firstFrame != "" {
+					return "", nil, nil, nil, "", "", fmt.Errorf("duplicate first_frame")
+				}
+				firstFrame = u
+			case "last_frame":
+				if lastFrame != "" {
+					return "", nil, nil, nil, "", "", fmt.Errorf("duplicate last_frame")
+				}
+				lastFrame = u
+			default:
+				return "", nil, nil, nil, "", "", fmt.Errorf("invalid image role")
+			}
+		case "video_url":
+			uField := item.Get("video_url.url")
+			if uField.Type != gjson.String {
+				return "", nil, nil, nil, "", "", fmt.Errorf("media url must be http or https")
+			}
+			u, err := magiMediaURL(uField.String())
+			if err != nil {
+				return "", nil, nil, nil, "", "", err
+			}
+			if roleField := item.Get("role"); roleField.Exists() && roleField.Type != gjson.Null {
+				if roleField.Type != gjson.String || strings.ToLower(strings.TrimSpace(roleField.String())) != "reference_video" {
+					return "", nil, nil, nil, "", "", fmt.Errorf("video role must be reference_video")
+				}
+			}
+			videos = append(videos, u)
+		case "audio_url":
+			uField := item.Get("audio_url.url")
+			if uField.Type != gjson.String {
+				return "", nil, nil, nil, "", "", fmt.Errorf("media url must be http or https")
+			}
+			u, err := magiMediaURL(uField.String())
+			if err != nil {
+				return "", nil, nil, nil, "", "", err
+			}
+			if roleField := item.Get("role"); roleField.Exists() && roleField.Type != gjson.Null {
+				if roleField.Type != gjson.String || strings.ToLower(strings.TrimSpace(roleField.String())) != "reference_audio" {
+					return "", nil, nil, nil, "", "", fmt.Errorf("audio role must be reference_audio")
+				}
+			}
+			audios = append(audios, u)
+		default:
+			return "", nil, nil, nil, "", "", fmt.Errorf("unsupported content type")
+		}
+	}
+	return strings.Join(texts, "\n"), images, videos, audios, firstFrame, lastFrame, nil
 }
 
 func normalizeXingAPICreateBody(body []byte, upstreamModel string) ([]byte, GrokMediaRequestInfo, error) {
@@ -282,14 +464,89 @@ func normalizeXingAPICreateBody(body []byte, upstreamModel string) ([]byte, Grok
 		"ratio":      parsed.ratio,
 		"resolution": parsed.info.Resolution,
 	}
-	if len(parsed.images) > 0 {
-		payload["images"] = parsed.images
+	var images []string
+	if parsed.firstFrame != "" {
+		images = append(images, parsed.firstFrame)
+		if parsed.lastFrame != "" {
+			images = append(images, parsed.lastFrame)
+		}
+	} else if len(parsed.images) > 0 {
+		images = parsed.images
+	}
+	if len(images) > 0 {
+		payload["images"] = images
 	}
 	if len(parsed.videos) > 0 {
 		payload["videos"] = parsed.videos
 	}
 	if len(parsed.audios) > 0 {
 		payload["audios"] = parsed.audios
+	}
+	if parsed.hasGenAudio {
+		payload["generate_audio"] = parsed.generateAudio
+	}
+	if parsed.hasSeed {
+		payload["seed"] = parsed.seed
+	}
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		return nil, parsed.info, err
+	}
+	return encoded, parsed.info, nil
+}
+
+func normalizeHappyWanNewTokenCreateBody(body []byte, upstreamModel string) ([]byte, GrokMediaRequestInfo, error) {
+	parsed, err := parseXingAPIRequestFull(body)
+	if err != nil {
+		return nil, parsed.info, err
+	}
+	content := make([]map[string]any, 0, 1+len(parsed.images)+len(parsed.videos)+len(parsed.audios)+2)
+	content = append(content, map[string]any{
+		"type": "text",
+		"text": parsed.info.Prompt,
+	})
+	if parsed.firstFrame != "" {
+		content = append(content, map[string]any{
+			"type":      "image_url",
+			"image_url": map[string]string{"url": parsed.firstFrame},
+			"role":      "first_frame",
+		})
+		if parsed.lastFrame != "" {
+			content = append(content, map[string]any{
+				"type":      "image_url",
+				"image_url": map[string]string{"url": parsed.lastFrame},
+				"role":      "last_frame",
+			})
+		}
+	} else {
+		for _, img := range parsed.images {
+			content = append(content, map[string]any{
+				"type":      "image_url",
+				"image_url": map[string]string{"url": img},
+				"role":      "reference_image",
+			})
+		}
+		for _, vid := range parsed.videos {
+			content = append(content, map[string]any{
+				"type":      "video_url",
+				"video_url": map[string]string{"url": vid},
+				"role":      "reference_video",
+			})
+		}
+		for _, aud := range parsed.audios {
+			content = append(content, map[string]any{
+				"type":      "audio_url",
+				"audio_url": map[string]string{"url": aud},
+				"role":      "reference_audio",
+			})
+		}
+	}
+	payload := map[string]any{
+		"model":      upstreamModel,
+		"content":    content,
+		"duration":   parsed.info.DurationSeconds,
+		"resolution": parsed.info.Resolution,
+		"ratio":      parsed.ratio,
 	}
 	if parsed.hasGenAudio {
 		payload["generate_audio"] = parsed.generateAudio
@@ -455,6 +712,46 @@ func buildXingAPIURL(base string, endpoint GrokMediaEndpoint, id string) (string
 	return u.String(), nil
 }
 
+func buildHappyWanNewTokenURL(base string, endpoint GrokMediaEndpoint, id string) (string, error) {
+	u, err := url.Parse(base)
+	if err != nil || !endpoint.IsXingAPI() {
+		return "", fmt.Errorf("invalid HappyWan endpoint")
+	}
+	path := strings.TrimRight(u.Path, "/")
+	if !strings.HasSuffix(path, "/api/v3") && !strings.HasSuffix(path, "/v3") {
+		path += "/api/v3"
+	}
+	path += "/contents/generations/tasks"
+	switch endpoint {
+	case XingAPIEndpointCreate:
+		u.Path = path
+	case XingAPIEndpointStatus, XingAPIEndpointContent:
+		trimmed := strings.TrimSpace(id)
+		if err := validateUpstreamPathSegment("HappyWan task ID", trimmed); err != nil || trimmed == "" {
+			return "", fmt.Errorf("invalid HappyWan task ID")
+		}
+		u.Path = path + "/" + trimmed
+	default:
+		return "", fmt.Errorf("invalid HappyWan endpoint")
+	}
+	u.RawQuery, u.Fragment, u.RawPath = "", "", ""
+	return u.String(), nil
+}
+
+// FormatHappyWanArkStatus restores Doubao Ark's terminal "succeeded" status on
+// /api/v3/contents/generations/tasks/{task_id} while internal settlement and
+// /v1/videos/{id} continue using the normalized "completed" status.
+func FormatHappyWanArkStatus(result *OpenAIForwardResult) {
+	if result == nil || len(result.SeedanceResponseBody) == 0 {
+		return
+	}
+	if gjson.GetBytes(result.SeedanceResponseBody, "status").String() == "completed" {
+		if updated, err := sjson.SetBytes(result.SeedanceResponseBody, "status", "succeeded"); err == nil {
+			result.SeedanceResponseBody = updated
+		}
+	}
+}
+
 func normalizeXingAPIStatus(raw string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "completed", "succeeded", "success", "done", "finished":
@@ -578,19 +875,25 @@ func normalizeXingAPIStatusResponse(raw []byte) ([]byte, string) {
 }
 
 func (s *OpenAIGatewayService) ForwardXingAPI(ctx context.Context, c *gin.Context, account *Account, endpoint GrokMediaEndpoint, taskID string, body []byte) (*OpenAIForwardResult, error) {
-	if account == nil || account.Platform != PlatformOpenAI || account.Type != AccountTypeAPIKey || (endpoint == XingAPIEndpointCreate && !account.SupportsOpenAIEndpointCapability(OpenAIEndpointCapabilityXingAPI)) {
-		return nil, fmt.Errorf("xingapi requires an explicitly enabled OpenAI API key account")
+	if account == nil || account.Platform != PlatformOpenAI || account.Type != AccountTypeAPIKey || (endpoint == XingAPIEndpointCreate && !account.SupportsOpenAIEndpointCapability(OpenAIEndpointCapabilityHappyWan)) {
+		return nil, fmt.Errorf("happywan requires an explicitly enabled OpenAI API key account")
 	}
 	base, err := s.validateUpstreamBaseURL(account.GetCredential("base_url"))
 	if err != nil {
 		return nil, err
 	}
+	adapter := account.HappyWanUpstreamAdapter()
 	forwardEndpoint := endpoint
 	if endpoint == XingAPIEndpointContent {
 		forwardEndpoint = XingAPIEndpointStatus
 	}
 	rawTaskID := strings.TrimPrefix(strings.TrimSpace(taskID), "xingapi:")
-	target, err := buildXingAPIURL(base, forwardEndpoint, rawTaskID)
+	var target string
+	if adapter == HappyWanAdapterNewToken {
+		target, err = buildHappyWanNewTokenURL(base, forwardEndpoint, rawTaskID)
+	} else {
+		target, err = buildXingAPIURL(base, forwardEndpoint, rawTaskID)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -601,18 +904,22 @@ func (s *OpenAIGatewayService) ForwardXingAPI(ctx context.Context, c *gin.Contex
 		if err != nil {
 			return nil, err
 		}
-		if !account.SupportsXingAPIModel(info.Model) {
-			return nil, fmt.Errorf("xingapi model must be explicitly enabled on the account")
+		if !account.SupportsHappyWanModel(info.Model) {
+			return nil, fmt.Errorf("happywan model must be explicitly enabled on the account")
 		}
 		model, upstream, method = info.Model, account.GetMappedModel(info.Model), http.MethodPost
-		body, info, err = normalizeXingAPICreateBody(body, upstream)
+		if adapter == HappyWanAdapterNewToken {
+			body, info, err = normalizeHappyWanNewTokenCreateBody(body, upstream)
+		} else {
+			body, info, err = normalizeXingAPICreateBody(body, upstream)
+		}
 		if err != nil {
 			return nil, err
 		}
 	}
 	token := strings.TrimSpace(account.GetCredential("api_key"))
 	if token == "" {
-		return nil, fmt.Errorf("xingapi account missing api_key")
+		return nil, fmt.Errorf("happywan account missing api_key")
 	}
 	started := time.Now()
 	requestCtx, release := mediaUpstreamContext(ctx)
@@ -643,16 +950,16 @@ func (s *OpenAIGatewayService) ForwardXingAPI(ctx context.Context, c *gin.Contex
 	}
 	if resp.StatusCode >= 300 {
 		writeGrokMediaResponse(c, resp, response, s.responseHeaderFilter)
-		return nil, fmt.Errorf("xingapi upstream status %d", resp.StatusCode)
+		return nil, fmt.Errorf("happywan upstream status %d", resp.StatusCode)
 	}
 	if !gjson.ValidBytes(response) || !gjson.ParseBytes(response).IsObject() {
-		return nil, fmt.Errorf("invalid XingAPI response")
+		return nil, fmt.Errorf("invalid HappyWan response")
 	}
 
 	if endpoint == XingAPIEndpointCreate {
 		id := xingAPIExtractTaskID(response)
-		if err := validateUpstreamPathSegment("XingAPI task ID", id); err != nil || id == "" {
-			return nil, fmt.Errorf("xingapi create response missing valid task ID")
+		if err := validateUpstreamPathSegment("HappyWan task ID", id); err != nil || id == "" {
+			return nil, fmt.Errorf("happywan create response missing valid task ID")
 		}
 		status := normalizeXingAPIStatus(firstNonEmpty(xingAPIUnwrapNode(response).Get("status").String(), gjson.GetBytes(response, "status").String()))
 		if status == "in_progress" {
@@ -674,6 +981,12 @@ func (s *OpenAIGatewayService) ForwardXingAPI(ctx context.Context, c *gin.Contex
 	}
 
 	normalized, status := normalizeXingAPIStatusResponse(response)
+	if adapter == HappyWanAdapterNewToken && status == "completed" && XingAPIVideoURL(normalized) == "" {
+		// NewToken exposes no /videos/{id}/content endpoint; wait until content.video_url
+		// is populated before settling or exposing completion.
+		normalized, _ = sjson.SetBytes(normalized, "status", "in_progress")
+		status = "in_progress"
+	}
 	result := &OpenAIForwardResult{
 		Model:                  model,
 		BillingModel:           model,
@@ -683,6 +996,9 @@ func (s *OpenAIGatewayService) ForwardXingAPI(ctx context.Context, c *gin.Contex
 		SeedanceResponseBody:   normalized,
 		SeedanceResponseStatus: resp.StatusCode,
 		ResponseID:             taskID,
+	}
+	if adapter == HappyWanAdapterNewToken {
+		result.Usage.OutputTokens = seedanceCompletionTokens(response)
 	}
 	if status == "completed" {
 		result.VideoCount = 1
@@ -714,7 +1030,7 @@ func (s *OpenAIGatewayService) openXingAPIVideoStream(ctx context.Context, accou
 	proxy := ""
 	var initialScheme, initialHost string
 
-	if account != nil && strings.TrimSpace(providerTaskID) != "" {
+	if account != nil && account.HappyWanUpstreamAdapter() == HappyWanAdapterXingAPI && strings.TrimSpace(providerTaskID) != "" {
 		base, err := s.validateUpstreamBaseURL(account.GetCredential("base_url"))
 		if err != nil {
 			return nil, err
@@ -856,7 +1172,7 @@ func (s *OpenAIGatewayService) WriteXingAPIVideoContent(ctx context.Context, c *
 	c.Header("Cache-Control", "no-store")
 	c.Header("X-Content-Type-Options", "nosniff")
 	resp, err := s.openXingAPIVideoStream(ctx, account, providerTaskID, vURL, c.GetHeader("Range"))
-	if err != nil && account != nil && vURL != "" {
+	if err != nil && account != nil && account.HappyWanUpstreamAdapter() == HappyWanAdapterXingAPI && vURL != "" {
 		resp, err = s.openXingAPIVideoStream(ctx, nil, "", vURL, c.GetHeader("Range"))
 	}
 	if err != nil {
@@ -926,11 +1242,11 @@ func (s *OpenAIGatewayService) RewriteXingAPIGeneratedMedia(ctx context.Context,
 				data, contentType, downloadErr = s.generatedMedia.download(ctx, existing, limit)
 			}
 			if existing == "" || downloadErr != nil {
-				if account == nil || strings.TrimSpace(providerTaskID) == "" {
+				if account == nil || account.HappyWanUpstreamAdapter() != HappyWanAdapterXingAPI || strings.TrimSpace(providerTaskID) == "" {
 					if downloadErr != nil {
 						return nil, downloadErr
 					}
-					return nil, fmt.Errorf("xingapi completed response has no downloadable video source")
+					return nil, fmt.Errorf("happywan completed response has no downloadable video source")
 				}
 				resp, streamErr := s.openXingAPIVideoStream(ctx, account, providerTaskID, "", "")
 				if streamErr != nil {
@@ -986,7 +1302,17 @@ func (s *OpenAIGatewayService) RewriteXingAPIGeneratedMedia(ctx context.Context,
 	if !ok || links["video_url"] == "" {
 		return nil, fmt.Errorf("invalid generated media replacements")
 	}
-	return sjson.SetBytes(body, "video_url", links["video_url"])
+	rewritten, err := sjson.SetBytes(body, "video_url", links["video_url"])
+	if err != nil {
+		return nil, err
+	}
+	if gjson.GetBytes(rewritten, "content").IsObject() {
+		rewritten, err = sjson.SetBytes(rewritten, "content.video_url", links["video_url"])
+		if err != nil {
+			return nil, err
+		}
+	}
+	return rewritten, nil
 }
 
 func MergeXingAPICompletion(result *OpenAIForwardResult, pending *GrokVideoPendingBilling, taskKey string) *OpenAIForwardResult {

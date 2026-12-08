@@ -14,7 +14,7 @@
       </div>
       <p v-if="account" class="input-hint">{{ t('admin.accounts.videoAccount.providerLocked') }}</p>
       <div id="video-provider-panel" role="tabpanel" :aria-labelledby="`video-provider-${form.provider}`" class="space-y-5">
-        <p class="text-sm text-gray-500 dark:text-gray-400">{{ t(form.provider === 'muse' ? 'admin.accounts.videoAccount.museDescription' : form.provider === 'magi' ? 'admin.accounts.videoAccount.magiDescription' : form.provider === 'xingapi' ? 'admin.accounts.videoAccount.xingapiDescription' : 'admin.accounts.videoAccount.description') }}</p>
+        <p class="text-sm text-gray-500 dark:text-gray-400">{{ t(form.provider === 'muse' ? 'admin.accounts.videoAccount.museDescription' : form.provider === 'magi' ? 'admin.accounts.videoAccount.magiDescription' : form.provider === 'happywan' ? 'admin.accounts.videoAccount.happywanDescription' : 'admin.accounts.videoAccount.description') }}</p>
         <div>
           <label for="video-account-name" class="input-label">{{ t('admin.accounts.accountName') }}</label>
           <input id="video-account-name" v-model="form.name" class="input" required data-testid="video-name" />
@@ -23,6 +23,21 @@
           <label for="video-account-notes" class="input-label">{{ t('admin.accounts.notes') }}</label>
           <textarea id="video-account-notes" v-model="form.notes" class="input" rows="2" />
         </div>
+        <fieldset v-if="form.provider === 'happywan'">
+          <legend class="input-label">{{ t('admin.accounts.videoAccount.upstreamAdapter') }}</legend>
+          <div role="radiogroup" :aria-label="t('admin.accounts.videoAccount.upstreamAdapter')" class="flex gap-2">
+            <button
+              v-for="adapter in HAPPYWAN_UPSTREAM_ADAPTERS" :key="adapter.id"
+              type="button" role="radio" :aria-checked="form.upstreamAdapter === adapter.id"
+              :disabled="saving || !!account"
+              :data-testid="`video-adapter-${adapter.id}`"
+              class="flex-1 rounded-lg border px-3 py-2 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
+              :class="form.upstreamAdapter === adapter.id ? 'border-primary-500 bg-primary-50 text-primary-700 dark:border-primary-400 dark:bg-primary-900/20 dark:text-primary-300' : 'border-gray-200 bg-white text-gray-600 hover:border-gray-300 hover:text-gray-900 dark:border-dark-600 dark:bg-dark-800 dark:text-gray-300 dark:hover:text-white'"
+              @click="selectHappyWanAdapter(adapter.id)"
+            >{{ adapter.label }}</button>
+          </div>
+          <p class="input-hint">{{ t(form.upstreamAdapter === 'newtoken' ? 'admin.accounts.videoAccount.happywanAdapterNewtokenHint' : 'admin.accounts.videoAccount.happywanAdapterXingapiHint') }}</p>
+        </fieldset>
         <div>
           <label for="video-account-url" class="input-label">{{ t('admin.accounts.videoAccount.baseUrl') }}</label>
           <input id="video-account-url" v-model="form.baseURL" type="url" class="input" required data-testid="video-base-url" />
@@ -34,7 +49,7 @@
         </div>
         <fieldset>
           <legend class="input-label">{{ t('admin.accounts.videoAccount.models') }}</legend>
-          <p class="input-hint mb-3">{{ t(form.provider === 'muse' ? 'admin.accounts.videoAccount.museMappingHint' : form.provider === 'magi' ? 'admin.accounts.videoAccount.magiMappingHint' : form.provider === 'xingapi' ? 'admin.accounts.videoAccount.xingapiMappingHint' : 'admin.accounts.videoAccount.mappingHint') }}</p>
+          <p class="input-hint mb-3">{{ t(form.provider === 'muse' ? 'admin.accounts.videoAccount.museMappingHint' : form.provider === 'magi' ? 'admin.accounts.videoAccount.magiMappingHint' : form.provider === 'happywan' ? (form.upstreamAdapter === 'newtoken' ? 'admin.accounts.videoAccount.happywanNewtokenMappingHint' : 'admin.accounts.videoAccount.happywanXingapiMappingHint') : 'admin.accounts.videoAccount.mappingHint') }}</p>
           <div class="space-y-3">
             <div v-for="(mapping, index) in form.modelMappings" :key="index" class="min-w-0 space-y-3 rounded-lg border border-gray-200 p-3 dark:border-dark-600">
               <div class="flex items-center justify-between gap-3">
@@ -109,7 +124,7 @@ import { isStepUpCancelled, useStepUp } from '@/composables/useStepUp'
 import { useAppStore } from '@/stores/app'
 import { extractApiErrorMessage } from '@/utils/apiError'
 import type { Account, AdminGroup, Proxy } from '@/types'
-import { createMagiModelMappings, createMuseModelMappings, createSeedanceModelMappings, createXingAPIModelMappings, getVideoAccountProvider, isHappyWanModelName, MAGI_UPSTREAM_MODELS, SEEDANCE_25_FLASH, SEEDANCE_MODELS, SEEDANCE_RESOLUTIONS, VIDEO_ACCOUNT_PROVIDERS, type VideoAccountProvider, type VideoModelMapping } from './videoAccount'
+import { createHappyWanModelMappings, createMagiModelMappings, createMuseModelMappings, createSeedanceModelMappings, getVideoAccountProvider, HAPPYWAN_UPSTREAM_ADAPTERS, isHappyWanModelName, MAGI_UPSTREAM_MODELS, resolveHappyWanUpstreamAdapter, SEEDANCE_25_FLASH, SEEDANCE_MODELS, SEEDANCE_RESOLUTIONS, VIDEO_ACCOUNT_PROVIDERS, type HappyWanUpstreamAdapter, type VideoAccountProvider, type VideoModelMapping } from './videoAccount'
 
 const props = defineProps<{ show: boolean; account?: Account | null; groups: AdminGroup[]; proxies: Proxy[] }>()
 const emit = defineEmits<{ close: []; created: []; updated: [account: Account] }>()
@@ -120,6 +135,7 @@ const saving = ref(false)
 interface ProviderDraft {
   apiKey: string
   baseURL: string
+  upstreamAdapter: HappyWanUpstreamAdapter
   modelMappings: VideoModelMapping[]
   resolutions: string[]
   outputStorage: 'upstream' | 'system'
@@ -127,7 +143,8 @@ interface ProviderDraft {
 function providerDefaults(provider: VideoAccountProvider): ProviderDraft {
   return {
     apiKey: '', baseURL: VIDEO_ACCOUNT_PROVIDERS.find(option => option.id === provider)!.baseURL,
-    modelMappings: provider === 'muse' ? createMuseModelMappings() : provider === 'magi' ? createMagiModelMappings() : provider === 'xingapi' ? createXingAPIModelMappings() : createSeedanceModelMappings(),
+    upstreamAdapter: 'newtoken',
+    modelMappings: provider === 'muse' ? createMuseModelMappings() : provider === 'magi' ? createMagiModelMappings() : provider === 'happywan' ? createHappyWanModelMappings() : createSeedanceModelMappings(),
     resolutions: ['720p'], outputStorage: 'upstream'
   }
 }
@@ -141,10 +158,14 @@ watch(() => [props.show, props.account] as const, () => {
   const credentials = account?.credentials ?? {}
   const provider = account ? getVideoAccountProvider(account) ?? 'seedance' : 'seedance'
   const defaults = providerDefaults(provider)
+  const upstreamAdapter: HappyWanUpstreamAdapter = provider === 'happywan' ? resolveHappyWanUpstreamAdapter(credentials) : 'newtoken'
+  const defaultBaseURL = provider === 'happywan'
+    ? HAPPYWAN_UPSTREAM_ADAPTERS.find(option => option.id === upstreamAdapter)!.baseURL
+    : defaults.baseURL
   Object.assign(form, {
-    ...defaults, provider,
-    name: account?.name ?? '', notes: account?.notes ?? '', baseURL: credentials.base_url || defaults.baseURL,
-    modelMappings: provider === 'muse' ? createMuseModelMappings(credentials) : provider === 'magi' ? createMagiModelMappings(credentials) : provider === 'xingapi' ? createXingAPIModelMappings(credentials) : createSeedanceModelMappings(credentials),
+    ...defaults, provider, upstreamAdapter,
+    name: account?.name ?? '', notes: account?.notes ?? '', baseURL: (typeof credentials.base_url === 'string' && credentials.base_url) || defaultBaseURL,
+    modelMappings: provider === 'muse' ? createMuseModelMappings(credentials) : provider === 'magi' ? createMagiModelMappings(credentials) : provider === 'happywan' ? createHappyWanModelMappings(credentials) : createSeedanceModelMappings(credentials),
     resolutions: Array.isArray(credentials.seedance_allowed_resolutions) ? [...credentials.seedance_allowed_resolutions] : ['720p'],
     outputStorage: account?.extra?.seedance_output_storage === 'system' ? 'system' : 'upstream',
     groups: [...(account?.group_ids ?? [])], proxyID: account?.proxy_id ?? null, concurrency: account?.concurrency ?? 5
@@ -154,10 +175,21 @@ watch(() => [props.show, props.account] as const, () => {
 function selectProvider(provider: VideoAccountProvider) {
   if (saving.value || props.account || provider === form.provider) return
   providerDrafts.set(form.provider, {
-    apiKey: form.apiKey, baseURL: form.baseURL, modelMappings: form.modelMappings.map(mapping => ({ ...mapping })),
+    apiKey: form.apiKey, baseURL: form.baseURL, upstreamAdapter: form.upstreamAdapter,
+    modelMappings: form.modelMappings.map(mapping => ({ ...mapping })),
     resolutions: [...form.resolutions], outputStorage: form.outputStorage
   })
   Object.assign(form, providerDrafts.get(provider) ?? providerDefaults(provider), { provider })
+}
+function selectHappyWanAdapter(adapter: HappyWanUpstreamAdapter) {
+  if (saving.value || props.account || form.upstreamAdapter === adapter) return
+  const currentDefault = HAPPYWAN_UPSTREAM_ADAPTERS.find(option => option.id === form.upstreamAdapter)!.baseURL
+  const nextDefault = HAPPYWAN_UPSTREAM_ADAPTERS.find(option => option.id === adapter)!.baseURL
+  const trimmedBaseURL = form.baseURL.trim().replace(/\/+$/, '')
+  if (!trimmedBaseURL || trimmedBaseURL === currentDefault) {
+    form.baseURL = nextDefault
+  }
+  form.upstreamAdapter = adapter
 }
 function handleProviderKeydown(event: KeyboardEvent) {
   if (props.account || saving.value || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
@@ -174,7 +206,7 @@ function addModelMapping() {
   form.modelMappings.push({
     enabled: true,
     downstream: '',
-    upstream: form.provider === 'muse' ? 'muse-video' : form.provider === 'magi' ? 'magi-2' : form.provider === 'xingapi' ? 'happywan' : '',
+    upstream: form.provider === 'muse' ? 'muse-video' : form.provider === 'magi' ? 'magi-2' : form.provider === 'happywan' ? 'happywan' : '',
     spec: form.provider === 'seedance' ? SEEDANCE_MODELS[0].id : ''
   })
 }
@@ -194,7 +226,8 @@ async function save() {
   if (form.provider === 'seedance' && mappings.some(mapping => !SEEDANCE_MODELS.some(model => model.id === mapping.spec))) { app.showError(t('admin.accounts.videoAccount.selectModelSpec')); return }
   if (form.provider === 'muse' && mappings.some(mapping => mapping.upstream !== 'muse-video')) { app.showError(t('admin.accounts.videoAccount.museModelRequired')); return }
   if (form.provider === 'magi' && mappings.some(mapping => !MAGI_UPSTREAM_MODELS.includes(mapping.upstream as typeof MAGI_UPSTREAM_MODELS[number]))) { app.showError(t('admin.accounts.videoAccount.magiModelRequired')); return }
-  if (form.provider === 'xingapi' && mappings.some(mapping => !isHappyWanModelName(mapping.downstream) && !isHappyWanModelName(mapping.upstream))) { app.showError(t('admin.accounts.videoAccount.xingapiModelRequired')); return }
+  if (form.provider === 'happywan' && form.upstreamAdapter === 'newtoken' && mappings.some(mapping => !isHappyWanModelName(mapping.upstream))) { app.showError(t('admin.accounts.videoAccount.happywanNewtokenModelRequired')); return }
+  if (form.provider === 'happywan' && form.upstreamAdapter === 'xingapi' && mappings.some(mapping => !isHappyWanModelName(mapping.downstream) && !isHappyWanModelName(mapping.upstream))) { app.showError(t('admin.accounts.videoAccount.happywanXingapiModelRequired')); return }
   if (!form.name.trim() || (!props.account && !form.apiKey.trim()) || !Number.isInteger(form.concurrency) || form.concurrency < 1) {
     app.showError(t('admin.accounts.videoAccount.invalidFields')); return
   }
@@ -215,6 +248,9 @@ async function save() {
     if (form.provider === 'seedance') {
       credentials.seedance_allowed_resolutions = [...form.resolutions]
       credentials.seedance_model_specs = Object.fromEntries(mappings.map(mapping => [mapping.downstream, mapping.spec]))
+    }
+    if (form.provider === 'happywan') {
+      credentials.upstream_adapter = form.upstreamAdapter
     }
     delete credentials.api_key
     if (form.apiKey.trim()) credentials.api_key = form.apiKey.trim()

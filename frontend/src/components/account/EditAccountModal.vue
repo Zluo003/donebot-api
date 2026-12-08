@@ -4319,7 +4319,8 @@ const openAIEndpointCapabilityOptions = computed<{ value: OpenAIEndpointCapabili
   { value: 'seedance', label: 'Seedance (Ark)' },
   { value: 'muse', label: 'Muse Video' },
   { value: 'magi', label: 'Magi 2 Video' },
-  { value: 'xingapi', label: 'XingAPI Video' },
+  { value: 'happywan', label: 'HappyWan Video' },
+  { value: 'xingapi', label: 'XingAPI Video (Legacy)' },
   { value: 'apimart_images', label: 'APIMart Seedream' },
   { value: 'apimart_suno', label: 'APIMart Suno' },
   { value: 'apimart_tts', label: 'APIMart TTS' },
@@ -4331,7 +4332,7 @@ const openAITextGenerationCapabilityEnabled = computed(() =>
 )
 
 const normalizeOpenAIEndpointCapabilities = (values: OpenAIEndpointCapability[]) => {
-  const allowed: OpenAIEndpointCapability[] = ['chat_completions', 'embeddings', 'seedance', 'muse', 'magi', 'xingapi', 'apimart_images', 'apimart_suno', 'apimart_tts', 'dashscope_tts', 'dashscope_asr']
+  const allowed: OpenAIEndpointCapability[] = ['chat_completions', 'embeddings', 'seedance', 'muse', 'magi', 'happywan', 'xingapi', 'apimart_images', 'apimart_suno', 'apimart_tts', 'dashscope_tts', 'dashscope_asr']
   const selected = allowed.filter((value) => values.includes(value))
   return selected.length > 0 ? selected : ['chat_completions', 'embeddings'] as OpenAIEndpointCapability[]
 }
@@ -4341,7 +4342,7 @@ const readOpenAIEndpointCapabilities = (credentials?: Record<string, unknown>): 
   if (Array.isArray(raw)) {
     return normalizeOpenAIEndpointCapabilities(
       raw.filter((value): value is OpenAIEndpointCapability =>
-        value === 'chat_completions' || value === 'embeddings' || value === 'seedance' || value === 'muse' || value === 'magi' || value === 'xingapi' || value === 'apimart_images' || value === 'apimart_suno' || value === 'apimart_tts' || value === 'dashscope_tts' || value === 'dashscope_asr'
+        value === 'chat_completions' || value === 'embeddings' || value === 'seedance' || value === 'muse' || value === 'magi' || value === 'happywan' || value === 'xingapi' || value === 'apimart_images' || value === 'apimart_suno' || value === 'apimart_tts' || value === 'dashscope_tts' || value === 'dashscope_asr'
       )
     )
   }

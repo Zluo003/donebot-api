@@ -58,7 +58,7 @@ func (h *OpenAIGatewayHandler) handleGrokMedia(c *gin.Context, endpoint service.
 	noAccountCode, noAccountMessage := "grok_media_no_eligible_account", "No eligible Grok media accounts"
 	if endpoint.IsXingAPI() {
 		platform = service.PlatformOpenAI
-		noAccountCode, noAccountMessage = "xingapi_no_eligible_account", "No eligible XingAPI accounts"
+		noAccountCode, noAccountMessage = "happywan_no_eligible_account", "No eligible HappyWan accounts"
 		c.Set(middleware2.DoneBotMediaProvider, "xingapi")
 	} else if endpoint.IsMagi() {
 		platform = service.PlatformOpenAI
@@ -780,6 +780,9 @@ func (h *OpenAIGatewayHandler) handleGrokMedia(c *gin.Context, endpoint service.
 					}
 				}
 			} else {
+				if endpoint == service.XingAPIEndpointStatus && strings.Contains(c.Request.URL.Path, "/contents/generations/tasks") {
+					service.FormatHappyWanArkStatus(result)
+				}
 				h.gatewayService.WriteSeedanceCreateResponse(c, result)
 			}
 		} else if endpoint == service.GrokMediaEndpointVideoStatus || endpoint == service.GrokMediaEndpointVideoContent {
@@ -814,7 +817,7 @@ func (h *OpenAIGatewayHandler) ensureGrokMediaAccountEligibility(ctx context.Con
 
 func grokMediaRequiredCapability(endpoint service.GrokMediaEndpoint) service.OpenAIEndpointCapability {
 	if endpoint.IsXingAPI() {
-		return service.OpenAIEndpointCapabilityXingAPI
+		return service.OpenAIEndpointCapabilityHappyWan
 	}
 	if endpoint.IsMagi() {
 		return service.OpenAIEndpointCapabilityMagi

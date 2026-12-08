@@ -202,7 +202,7 @@ func (w *apimartSettlementWorker) processDoneBot(ctx context.Context, task *Done
 				task.failed(account.ID, nil)
 				return save(time.Second)
 			}
-			if task.Protocol == DoneBotDispatchXingAPI && !account.SupportsXingAPIModel(task.RoutingModel) {
+			if task.Protocol == DoneBotDispatchXingAPI && !account.SupportsHappyWanModel(task.RoutingModel) {
 				task.failed(account.ID, nil)
 				return save(time.Second)
 			}
@@ -433,7 +433,7 @@ func doneBotDispatchRequiredCapabilities(ctx context.Context, service *OpenAIGat
 	case DoneBotDispatchMagi:
 		capability = OpenAIEndpointCapabilityMagi
 	case DoneBotDispatchXingAPI:
-		capability = OpenAIEndpointCapabilityXingAPI
+		capability = OpenAIEndpointCapabilityHappyWan
 	case DoneBotDispatchSeedance:
 		capability = OpenAIEndpointCapabilitySeedance
 	default:
@@ -472,7 +472,7 @@ func (s *OpenAIGatewayService) doneBotDispatchCandidateExhausted(ctx context.Con
 		if task.Protocol == DoneBotDispatchMagi && !account.SupportsMagiModel(task.RoutingModel) {
 			continue
 		}
-		if task.Protocol == DoneBotDispatchXingAPI && !account.SupportsXingAPIModel(task.RoutingModel) {
+		if task.Protocol == DoneBotDispatchXingAPI && !account.SupportsHappyWanModel(task.RoutingModel) {
 			continue
 		}
 		if task.Protocol == DoneBotDispatchSeedance && !account.SeedanceAllowsResolution(task.RoutingModel, task.VideoInfo.Resolution) {

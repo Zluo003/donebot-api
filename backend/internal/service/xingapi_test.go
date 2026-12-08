@@ -343,10 +343,20 @@ func TestXingAPIMultiTierPrepaymentUnifiedMediaAndAdminPricing(t *testing.T) {
 			name: "first_last_frame_preserves_order",
 			body: `{"protocol":"donebot.media.v1","model":"happywan","mode":"first_last_frame","prompt":"transition","duration":8,"resolution":"480p","aspect_ratio":"21:9","references":[{"type":"image","role":"last_frame","url":"https://assets.invalid/end.jpg"},{"type":"image","role":"first_frame","url":"https://assets.invalid/start.jpg"}]}`,
 			want: func(t *testing.T, native []byte) {
-				require.Equal(t, "https://assets.invalid/start.jpg", gjson.GetBytes(native, "images.0").String())
-				require.Equal(t, "https://assets.invalid/end.jpg", gjson.GetBytes(native, "images.1").String())
+				require.Equal(t, "https://assets.invalid/start.jpg", gjson.GetBytes(native, "first_frame_url").String())
+				require.Equal(t, "https://assets.invalid/end.jpg", gjson.GetBytes(native, "last_frame_url").String())
 				_, err := ParseXingAPIRequest(native)
 				require.NoError(t, err)
+				xingBody, _, err := normalizeXingAPICreateBody(native, "happywan")
+				require.NoError(t, err)
+				require.Equal(t, "https://assets.invalid/start.jpg", gjson.GetBytes(xingBody, "images.0").String())
+				require.Equal(t, "https://assets.invalid/end.jpg", gjson.GetBytes(xingBody, "images.1").String())
+				ntBody, _, err := normalizeHappyWanNewTokenCreateBody(native, "happywan")
+				require.NoError(t, err)
+				require.Equal(t, "first_frame", gjson.GetBytes(ntBody, "content.1.role").String())
+				require.Equal(t, "https://assets.invalid/start.jpg", gjson.GetBytes(ntBody, "content.1.image_url.url").String())
+				require.Equal(t, "last_frame", gjson.GetBytes(ntBody, "content.2.role").String())
+				require.Equal(t, "https://assets.invalid/end.jpg", gjson.GetBytes(ntBody, "content.2.image_url.url").String())
 			},
 		},
 	} {
@@ -432,4 +442,286 @@ func TestXingAPIDispatchLifecycleAndFailureRefund(t *testing.T) {
 	require.Equal(t, "failed", task2.State)
 	require.NotNil(t, repo2.settled)
 	require.True(t, repo2.settled.Failure)
+}
+
+func happyWanNewTokenTestAccount(baseURL, downstream, upstream string) *Account {
+	if baseURL == "" {
+		baseURL = "https://api.newtoken.club"
+	}
+	if downstream == "" {
+		downstream = "happywan"
+	}
+	if upstream == "" {
+		upstream = "happywan"
+	}
+	return &Account{
+		ID:       29,
+		Platform: PlatformOpenAI,
+		Type:     AccountTypeAPIKey,
+		Credentials: map[string]any{
+			"api_key":             "synthetic-newtoken-key",
+			"base_url":            baseURL,
+			"openai_capabilities": []string{"happywan"},
+			"upstream_adapter":    HappyWanAdapterNewToken,
+			"model_mapping":       map[string]any{downstream: upstream},
+		},
+	}
+}
+
+func TestHappyWanNewTokenURLBuilderAdapterDetectionAndModelSupport(t *testing.T) {
+	for _, base := range []string{"https://api.newtoken.club", "https://api.newtoken.club/", "https://api.newtoken.club/api/v3", "https://api.newtoken.club/api/v3/"} {
+		createURL, err := buildHappyWanNewTokenURL(base, XingAPIEndpointCreate, "")
+		require.NoError(t, err, base)
+		require.Equal(t, "https://api.newtoken.club/api/v3/contents/generations/tasks", createURL)
+
+		statusURL, err := buildHappyWanNewTokenURL(base, XingAPIEndpointStatus, "task_hw_1")
+		require.NoError(t, err, base)
+		require.Equal(t, "https://api.newtoken.club/api/v3/contents/generations/tasks/task_hw_1", statusURL)
+	}
+	v3URL, err := buildHappyWanNewTokenURL("https://proxy.example.com/v3", XingAPIEndpointCreate, "")
+	require.NoError(t, err)
+	require.Equal(t, "https://proxy.example.com/v3/contents/generations/tasks", v3URL)
+	_, err = buildHappyWanNewTokenURL("https://api.newtoken.club", XingAPIEndpointStatus, "../secret")
+	require.Error(t, err)
+
+	ntAcc := happyWanNewTokenTestAccount("", "custom-hw", "happywan-prime")
+	require.Equal(t, HappyWanAdapterNewToken, ntAcc.HappyWanUpstreamAdapter())
+	require.True(t, ntAcc.SupportsOpenAIEndpointCapability(OpenAIEndpointCapabilityHappyWan))
+	require.True(t, ntAcc.SupportsOpenAIEndpointCapability(OpenAIEndpointCapabilityXingAPI))
+	require.True(t, ntAcc.SupportsHappyWanModel("custom-hw"))
+
+	ntBadUpstream := happyWanNewTokenTestAccount("", "happywan", "happywan-svip")
+	require.False(t, ntBadUpstream.SupportsHappyWanModel("happywan"))
+
+	legacyXing := xingAPITestAccount("", "happywan", "happywan-svip")
+	require.Equal(t, HappyWanAdapterXingAPI, legacyXing.HappyWanUpstreamAdapter())
+	require.True(t, legacyXing.SupportsOpenAIEndpointCapability(OpenAIEndpointCapabilityHappyWan))
+	require.True(t, legacyXing.SupportsHappyWanModel("happywan"))
+
+	newXing := &Account{
+		Platform: PlatformOpenAI,
+		Type:     AccountTypeAPIKey,
+		Credentials: map[string]any{
+			"api_key":             "k",
+			"base_url":            "https://custom-relay.example",
+			"openai_capabilities": []string{"happywan"},
+			"upstream_adapter":    HappyWanAdapterXingAPI,
+			"model_mapping":       map[string]any{"happywan": "happywan-svip"},
+		},
+	}
+	require.Equal(t, HappyWanAdapterXingAPI, newXing.HappyWanUpstreamAdapter())
+	require.True(t, newXing.SupportsHappyWanModel("happywan"))
+
+	inferredXing := &Account{
+		Platform: PlatformOpenAI,
+		Type:     AccountTypeAPIKey,
+		Credentials: map[string]any{
+			"api_key":             "k",
+			"base_url":            "https://xingapi.top",
+			"openai_capabilities": []string{"happywan"},
+		},
+	}
+	require.Equal(t, HappyWanAdapterXingAPI, inferredXing.HappyWanUpstreamAdapter())
+}
+
+func TestHappyWanNewTokenCreateStatusContentAndAssetRewrite(t *testing.T) {
+	// 1. Flat multimodal request -> NewToken Doubao Ark content array
+	flatReq := []byte(`{
+		"model":"happywan-prime",
+		"prompt":"cinematic rain",
+		"duration":10,
+		"resolution":"1080P",
+		"ratio":"16:9",
+		"images":["https://assets.invalid/p1.jpg"],
+		"videos":["https://assets.invalid/m1.mp4"],
+		"audios":["https://assets.invalid/a1.mp3"],
+		"generate_audio":false,
+		"seed":42
+	}`)
+	upstream := &grokMediaContentUpstreamStub{response: grokMediaContentStatusResponse(`{"id":"task_nt_1","status":"queued"}`)}
+	svc := &OpenAIGatewayService{httpUpstream: upstream}
+	c, _ := grokMediaContentTestContext(http.MethodPost, "/v1/videos", nil)
+	res, err := svc.ForwardXingAPI(context.Background(), c, happyWanNewTokenTestAccount("", "happywan-prime", "happywan-prime"), XingAPIEndpointCreate, "", flatReq)
+	require.NoError(t, err)
+	require.Equal(t, "xingapi:task_nt_1", res.ResponseID)
+	require.Equal(t, 10, res.VideoDurationSeconds)
+	require.Equal(t, "1080p", res.VideoResolution)
+	require.Equal(t, "https://api.newtoken.club/api/v3/contents/generations/tasks", upstream.request.URL.String())
+	forwarded, err := io.ReadAll(upstream.request.Body)
+	require.NoError(t, err)
+	require.Equal(t, "happywan-prime", gjson.GetBytes(forwarded, "model").String())
+	require.Equal(t, "text", gjson.GetBytes(forwarded, "content.0.type").String())
+	require.Equal(t, "cinematic rain", gjson.GetBytes(forwarded, "content.0.text").String())
+	require.Equal(t, "reference_image", gjson.GetBytes(forwarded, "content.1.role").String())
+	require.Equal(t, "https://assets.invalid/p1.jpg", gjson.GetBytes(forwarded, "content.1.image_url.url").String())
+	require.Equal(t, "reference_video", gjson.GetBytes(forwarded, "content.2.role").String())
+	require.Equal(t, "https://assets.invalid/m1.mp4", gjson.GetBytes(forwarded, "content.2.video_url.url").String())
+	require.Equal(t, "reference_audio", gjson.GetBytes(forwarded, "content.3.role").String())
+	require.Equal(t, "https://assets.invalid/a1.mp3", gjson.GetBytes(forwarded, "content.3.audio_url.url").String())
+	require.False(t, gjson.GetBytes(forwarded, "generate_audio").Bool())
+	require.Equal(t, int64(42), gjson.GetBytes(forwarded, "seed").Int())
+
+	// 2. Native Ark content array input parses cleanly and rejects mixing with prompt/media
+	arkReq := []byte(`{
+		"model":"happywan",
+		"content":[
+			{"type":"text","text":"sunrise"},
+			{"type":"image_url","image_url":{"url":"https://assets.invalid/first.jpg"},"role":"first_frame"},
+			{"type":"image_url","image_url":{"url":"https://assets.invalid/last.jpg"},"role":"last_frame"}
+		],
+		"duration":6,
+		"resolution":"720p",
+		"ratio":"9:16"
+	}`)
+	arkInfo, err := ParseXingAPIRequest(arkReq)
+	require.NoError(t, err)
+	require.Equal(t, "sunrise", arkInfo.Prompt)
+	require.Equal(t, []string{"https://assets.invalid/first.jpg", "https://assets.invalid/last.jpg"}, arkInfo.InputImageURLs)
+	_, err = ParseXingAPIRequest([]byte(`{"model":"happywan","prompt":"dup","content":[{"type":"text","text":"x"}],"duration":6,"resolution":"720p","ratio":"16:9"}`))
+	require.Error(t, err)
+	_, err = ParseXingAPIRequest([]byte(`{"model":"happywan","images":["https://assets.invalid/1.jpg"],"content":[{"type":"text","text":"x"}],"duration":6,"resolution":"720p","ratio":"16:9"}`))
+	require.Error(t, err)
+
+	// 3. Status poll: succeeded without video_url stays in_progress; with video_url completes and captures usage tokens
+	svc.httpUpstream = &grokMediaContentUpstreamStub{response: grokMediaContentStatusResponse(`{"id":"task_nt_1","status":"succeeded","content":{}}`)}
+	c, _ = grokMediaContentTestContext(http.MethodGet, "/v1/videos/task_nt_1", nil)
+	noURLRes, err := svc.ForwardXingAPI(context.Background(), c, happyWanNewTokenTestAccount("", "happywan", "happywan"), XingAPIEndpointStatus, "xingapi:task_nt_1", nil)
+	require.NoError(t, err)
+	require.Equal(t, "in_progress", gjson.GetBytes(noURLRes.SeedanceResponseBody, "status").String())
+	require.Zero(t, noURLRes.VideoCount)
+
+	mp4Bytes := append([]byte{0x00, 0x00, 0x00, 0x18, 'f', 't', 'y', 'p', 'm', 'p', '4', '2'}, bytes.Repeat([]byte("N"), 64)...)
+	var cdnAuth string
+	cdn := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cdnAuth = r.Header.Get("Authorization")
+		w.Header().Set("Content-Type", "video/mp4")
+		_, _ = w.Write(mp4Bytes)
+	}))
+	defer cdn.Close()
+
+	statusPayload := fmt.Sprintf(`{"id":"task_nt_1","model":"happywan","status":"succeeded","content":{"video_url":%q},"usage":{"completion_tokens":120000,"total_tokens":120000}}`, cdn.URL+"/out.mp4")
+	svc.httpUpstream = &grokMediaContentUpstreamStub{response: grokMediaContentStatusResponse(statusPayload)}
+	c, _ = grokMediaContentTestContext(http.MethodGet, "/v1/videos/task_nt_1", nil)
+	doneRes, err := svc.ForwardXingAPI(context.Background(), c, happyWanNewTokenTestAccount("", "happywan", "happywan"), XingAPIEndpointStatus, "xingapi:task_nt_1", nil)
+	require.NoError(t, err)
+	require.Equal(t, "completed", gjson.GetBytes(doneRes.SeedanceResponseBody, "status").String())
+	require.Equal(t, 1, doneRes.VideoCount)
+	require.Equal(t, 120000, doneRes.Usage.OutputTokens)
+	require.Equal(t, cdn.URL+"/out.mp4", XingAPIVideoURL(doneRes.SeedanceResponseBody))
+
+	// 4. Content download hits CDN directly without Authorization header and never calls /v1/videos/{id}/content
+	testCfg := &config.Config{Security: config.SecurityConfig{URLAllowlist: config.URLAllowlistConfig{AllowInsecureHTTP: true}}}
+	upstreamCalled := false
+	svcDownload := &OpenAIGatewayService{
+		cfg: testCfg,
+		httpUpstream: happyWanMixedTransport{
+			onDo: func(*http.Request, int64) (*http.Response, error) {
+				upstreamCalled = true
+				return nil, fmt.Errorf("should not call upstream API for NewToken download")
+			},
+		},
+		generatedMedia: &generatedMediaUploader{
+			assets: &generatedMediaAssetsStub{policy: DoneBotStoragePolicy{Enabled: true, MaxFileBytes: 10 << 20}},
+			client: cdn.Client(),
+		},
+	}
+	cDL, wDL := grokMediaContentTestContext(http.MethodGet, "/v1/videos/task_nt_1/content", nil)
+	require.NoError(t, svcDownload.WriteXingAPIVideoContent(context.Background(), cDL, happyWanNewTokenTestAccount("http://upstream.invalid", "happywan", "happywan"), "task_nt_1", doneRes, 10))
+	require.False(t, upstreamCalled)
+	require.Empty(t, cdnAuth, "NewToken CDN download must not forward account Authorization header")
+	require.Equal(t, mp4Bytes, wDL.Body.Bytes())
+
+	// 5. Generated media rewrite updates both video_url and content.video_url
+	rewritten, err := svcDownload.RewriteXingAPIGeneratedMedia(context.Background(), happyWanNewTokenTestAccount("http://upstream.invalid", "happywan", "happywan"), 10, "task_nt_1", "task_nt_1", doneRes.SeedanceResponseBody)
+	require.NoError(t, err)
+	rewrittenURL := gjson.GetBytes(rewritten, "video_url").String()
+	require.Equal(t, "https://gateway.example/assets/generated?token=signed", rewrittenURL)
+	require.Equal(t, rewrittenURL, gjson.GetBytes(rewritten, "content.video_url").String())
+	require.Empty(t, cdnAuth)
+}
+
+func TestHappyWanMixedAdapterCatalogAndFailover(t *testing.T) {
+	// 1. Mixed NewToken + legacy XingAPI accounts in the same group export a single catalog entry
+	s, a := doneBotCatalogFixture()
+	a.candidates[PlatformOpenAI] = []string{"happywan"}
+	p480, p720, p1080 := 0.2, 0.3, 0.6
+	a.group.ModelAllowlist = GroupModelAllowlist{Enabled: true, Models: []string{"happywan"}}
+	a.group.ModelPricing = []ChannelModelPricing{{
+		Models: []string{"happywan"}, BillingMode: BillingModeVideo,
+		Intervals: []PricingInterval{
+			{TierLabel: "480p", PerRequestPrice: &p480},
+			{TierLabel: "720p", PerRequestPrice: &p720},
+			{TierLabel: "1080p", PerRequestPrice: &p1080},
+		},
+	}}
+	ntAccount := Account{
+		ID: 1, Priority: 1, Status: StatusActive, Schedulable: true, GroupIDs: []int64{7}, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Concurrency: 10,
+		Credentials: map[string]any{
+			"base_url": "https://api.newtoken.club", "api_key": "nt-key",
+			"openai_capabilities": []string{"happywan"}, "upstream_adapter": HappyWanAdapterNewToken,
+			"model_mapping": map[string]any{"happywan": "happywan"},
+		},
+	}
+	xingAccount := Account{
+		ID: 2, Priority: 2, Status: StatusActive, Schedulable: true, GroupIDs: []int64{7}, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Concurrency: 10,
+		Credentials: map[string]any{
+			"base_url": "https://xingapi.top", "api_key": "xing-key",
+			"openai_capabilities": []string{"xingapi"},
+			"model_mapping":       map[string]any{"happywan": "happywan"},
+		},
+	}
+	accounts := []Account{ntAccount, xingAccount}
+	s.accounts = doneBotCatalogAccountsStub{accounts: accounts}
+	s.channels = doneBotCatalogChannelsStub{}
+	rows, err := s.catalog(context.Background(), a.group)
+	require.NoError(t, err)
+	cat, err := buildDoneBotPublicCatalog(a.group, 1, "inst-1", rows, accounts, nil, nil)
+	require.NoError(t, err)
+	require.Len(t, cat.Models, 1)
+	require.Equal(t, "xingapi.videos.v1", cat.Models[0].MediaParameters.Protocol.Adapter)
+
+	// 2. Dispatch worker fails over from NewToken (400 reject) to legacy XingAPI account
+	w, repo, _, task := doneBotDispatchFixture(t, DoneBotDispatchXingAPI)
+	var seenPaths []string
+	var seenAccounts []int64
+	w.service.accountRepo = schedulerTestOpenAIAccountRepo{accounts: accounts}
+	w.service.httpUpstream = happyWanMixedTransport{
+		onDo: func(req *http.Request, accountID int64) (*http.Response, error) {
+			seenPaths = append(seenPaths, req.Method+" "+req.URL.Path)
+			seenAccounts = append(seenAccounts, accountID)
+			if req.Method == http.MethodPost && accountID == 1 {
+				return &http.Response{StatusCode: http.StatusBadRequest, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"error":{"message":"newtoken rejected"}}`))}, nil
+			}
+			if req.Method == http.MethodPost && accountID == 2 {
+				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"id":"videoprep_fallback","status":"queued"}`))}, nil
+			}
+			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"id":"videoprep_fallback","status":"completed","video_url":"https://assets.example.test/movie.mp4"}`))}, nil
+		},
+	}
+	require.NoError(t, w.processDoneBot(context.Background(), &task))
+	require.Equal(t, "queued", task.State)
+	require.Nil(t, repo.settled)
+	task = repo.job
+	require.NoError(t, w.processDoneBot(context.Background(), &task))
+	require.Equal(t, "completed", task.State)
+	require.NotNil(t, repo.settled)
+	require.False(t, repo.settled.Failure)
+	require.Equal(t, []int64{1, 2, 2}, seenAccounts)
+	require.Equal(t, []string{
+		"POST /api/v3/contents/generations/tasks",
+		"POST /v1/videos/generations",
+		"GET /v1/videos/videoprep_fallback",
+	}, seenPaths)
+}
+
+type happyWanMixedTransport struct {
+	onDo func(req *http.Request, accountID int64) (*http.Response, error)
+}
+
+func (t happyWanMixedTransport) Do(req *http.Request, _ string, accountID int64, _ int) (*http.Response, error) {
+	return t.onDo(req, accountID)
+}
+
+func (t happyWanMixedTransport) DoWithTLS(req *http.Request, proxy string, accountID int64, concurrency int, _ *tlsfingerprint.Profile) (*http.Response, error) {
+	return t.Do(req, proxy, accountID, concurrency)
 }

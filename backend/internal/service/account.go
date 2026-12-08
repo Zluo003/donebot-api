@@ -1917,9 +1917,13 @@ func (a *Account) SupportsOpenAIEndpointCapability(capability OpenAIEndpointCapa
 	if a == nil {
 		return false
 	}
-	if capability == OpenAIEndpointCapabilityXingAPI || capability == OpenAIEndpointCapabilityMagi || capability == OpenAIEndpointCapabilityMuse || capability == OpenAIEndpointCapabilitySeedance || capability == OpenAIEndpointCapabilityAPIMartImages || capability == OpenAIEndpointCapabilityAPIMartSuno || capability == OpenAIEndpointCapabilityAPIMartTTS || capability == OpenAIEndpointCapabilityDashScopeTTS || capability == OpenAIEndpointCapabilityDashScopeASR {
+	if capability == OpenAIEndpointCapabilityHappyWan || capability == OpenAIEndpointCapabilityXingAPI || capability == OpenAIEndpointCapabilityMagi || capability == OpenAIEndpointCapabilityMuse || capability == OpenAIEndpointCapabilitySeedance || capability == OpenAIEndpointCapabilityAPIMartImages || capability == OpenAIEndpointCapabilityAPIMartSuno || capability == OpenAIEndpointCapabilityAPIMartTTS || capability == OpenAIEndpointCapabilityDashScopeTTS || capability == OpenAIEndpointCapabilityDashScopeASR {
 		configured, _ := a.openAIEndpointCapabilitySet()
-		return configured[string(capability)] && a.Platform == PlatformOpenAI && a.Type == AccountTypeAPIKey &&
+		hasCapability := configured[string(capability)]
+		if capability == OpenAIEndpointCapabilityHappyWan || capability == OpenAIEndpointCapabilityXingAPI {
+			hasCapability = configured[string(OpenAIEndpointCapabilityHappyWan)] || configured[string(OpenAIEndpointCapabilityXingAPI)]
+		}
+		return hasCapability && a.Platform == PlatformOpenAI && a.Type == AccountTypeAPIKey &&
 			strings.TrimSpace(a.GetCredential("base_url")) != ""
 	}
 	if capability == "" {

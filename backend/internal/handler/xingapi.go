@@ -12,10 +12,10 @@ import (
 )
 
 func (h *OpenAIGatewayHandler) XingAPITasks(c *gin.Context) {
-	if c.Request.Method == http.MethodPost {
+	if c.Request.Method == http.MethodPost && c.GetHeader("Content-Type") != "" {
 		mediaType, _, err := mime.ParseMediaType(c.GetHeader("Content-Type"))
 		if err != nil || mediaType != "application/json" {
-			h.errorResponse(c, http.StatusUnsupportedMediaType, "invalid_request_error", "XingAPI requires application/json")
+			h.errorResponse(c, http.StatusUnsupportedMediaType, "invalid_request_error", "HappyWan requires application/json")
 			return
 		}
 	}
