@@ -4,10 +4,14 @@ package repository
 
 import (
 	"context"
+	"crypto/md5"
+	"encoding/base64"
+	"encoding/hex"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -124,4 +128,115 @@ func TestS3StorageConnectivityUsesActualSDKAndChecksDownloadLink(t *testing.T) {
 	defer mu.Unlock()
 	require.Empty(t, objects)
 	require.Equal(t, []string{"PUT", "GET", "GET", "DELETE"}, calls)
+}
+
+func TestOSSAssetStorageDirectUploadPresignPutStatAndURL(t *testing.T) {
+	var mu sync.Mutex
+	type storedObj struct {
+		data        []byte
+		contentType string
+		contentMD5  string
+		etag        string
+	}
+	objects := map[string]storedObj{}
+	const secret = "synthetic-oss-secret"
+	var seenPutHeaders http.Header
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		require.Equal(t, http.MethodPut, r.Method)
+		require.NotContains(t, r.URL.String(), secret)
+		require.NotEmpty(t, r.URL.Query().Get("x-oss-signature"))
+		seenPutHeaders = r.Header.Clone()
+		body, err := io.ReadAll(r.Body)
+		require.NoError(t, err)
+		sum := md5.Sum(body)
+		objects[r.URL.Path] = storedObj{
+			data:        body,
+			contentType: r.Header.Get("Content-Type"),
+			contentMD5:  base64.StdEncoding.EncodeToString(sum[:]),
+			etag:        hex.EncodeToString(sum[:]),
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer up.Close()
+	down := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		obj, ok := objects[r.URL.Path]
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", obj.contentType)
+		w.Header().Set("Content-Length", strconv.Itoa(len(obj.data)))
+		w.Header().Set("Content-Md5", obj.contentMD5)
+		w.Header().Set("ETag", `"`+obj.etag+`"`)
+		if r.Method == http.MethodHead {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		if r.Method == http.MethodGet {
+			_, _ = w.Write(obj.data)
+			return
+		}
+		w.WriteHeader(http.StatusMethodNotAllowed)
+	}))
+	defer down.Close()
+
+	storage := NewOSSAssetStorage(service.DoneBotStoragePolicy{
+		Driver:   "oss",
+		TTLHours: 4,
+		OSS: service.DoneBotStorageS3{
+			Endpoint:         up.URL,
+			DownloadEndpoint: down.URL,
+			Region:           "cn-hangzhou",
+			Bucket:           "fixture-bucket",
+			AccessKeyID:      "synthetic-oss-key",
+			SecretAccessKey:  secret,
+		},
+	}, func(c *oss.Config) { c.WithUsePathStyle(true).WithRetryMaxAttempts(1) })
+
+	payload := []byte("oss-direct-video-bytes")
+	sum := md5.Sum(payload)
+	contentMD5 := base64.StdEncoding.EncodeToString(sum[:])
+
+	_, err := storage.StatObject(context.Background(), "upload/direct/ab/missing.mp4")
+	require.ErrorIs(t, err, service.ErrAssetNotFound)
+
+	presigned, err := storage.PresignPut(context.Background(), "upload/direct/ab/sample.mp4", "video/mp4", contentMD5, 10*time.Minute)
+	require.NoError(t, err)
+	require.Equal(t, http.MethodPut, presigned.Method)
+	require.NotContains(t, presigned.URL, secret)
+	require.Equal(t, "video/mp4", presigned.Headers["Content-Type"])
+	require.Equal(t, contentMD5, presigned.Headers["Content-MD5"])
+
+	req, err := http.NewRequest(presigned.Method, presigned.URL, strings.NewReader(string(payload)))
+	require.NoError(t, err)
+	for k, v := range presigned.Headers {
+		req.Header.Set(k, v)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	require.NoError(t, resp.Body.Close())
+	require.Equal(t, "video/mp4", seenPutHeaders.Get("Content-Type"))
+	require.Equal(t, contentMD5, seenPutHeaders.Get("Content-MD5"))
+
+	meta, err := storage.StatObject(context.Background(), "upload/direct/ab/sample.mp4")
+	require.NoError(t, err)
+	require.Equal(t, int64(len(payload)), meta.Size)
+	require.Equal(t, "video/mp4", meta.ContentType)
+	require.Equal(t, contentMD5, meta.ContentMD5)
+	require.Equal(t, hex.EncodeToString(sum[:]), meta.ETag)
+
+	readURL, err := storage.ObjectURL(context.Background(), "upload/direct/ab/sample.mp4")
+	require.NoError(t, err)
+	require.True(t, strings.HasPrefix(readURL, down.URL))
+	getResp, err := http.Get(readURL)
+	require.NoError(t, err)
+	got, err := io.ReadAll(getResp.Body)
+	require.NoError(t, err)
+	require.NoError(t, getResp.Body.Close())
+	require.Equal(t, payload, got)
 }

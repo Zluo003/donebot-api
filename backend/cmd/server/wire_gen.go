@@ -148,7 +148,7 @@ func initializeApplication(buildInfo handler.BuildInfo) (*Application, error) {
 	imageStorageFactory := repository.ProvideImageStorageFactory()
 	imageStorageSettingService := service.ProvideImageStorageSettingService(settingRepository, secretEncryptor, backupService, imageStorageFactory, configConfig)
 	imageTaskService := service.ProvideImageTaskService(imageTaskStore, imageStorageSettingService, assetService, configConfig)
-	doneBotCatalogService := service.ProvideDoneBotCatalogService(doneBotService, doneBotAdminService, imageTaskService)
+	doneBotCatalogService := service.ProvideDoneBotCatalogService(doneBotService, doneBotAdminService, imageTaskService, doneBotStorageService)
 	doneBotAccountService := service.NewDoneBotAccountService(doneBotService, doneBotCatalogService, usageService)
 	doneBotMediaOperationRepository := repository.NewDoneBotMediaOperationRepository(client)
 	doneBotMediaService := service.NewDoneBotMediaService(doneBotMediaOperationRepository, doneBotService, usageService, usageBillingRepository)

@@ -85,6 +85,13 @@ func (s *S3ImageStorage) SaveStream(ctx context.Context, key, contentType string
 		return "", fmt.Errorf("S3 PutObject: %w", err)
 	}
 
+	return s.ObjectURL(ctx, key)
+}
+
+func (s *S3ImageStorage) ObjectURL(ctx context.Context, key string) (string, error) {
+	if s == nil || s.client == nil {
+		return "", fmt.Errorf("S3 storage is unavailable")
+	}
 	if s.publicBaseURL != "" {
 		return s.publicBaseURL + "/" + strings.TrimLeft(key, "/"), nil
 	}

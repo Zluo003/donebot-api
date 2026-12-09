@@ -197,21 +197,7 @@ func (s *AssetService) uploadStored(ctx context.Context, purpose string, owner i
 			contentType = http.DetectContentType(data)
 		}
 		// The extension comes from verified MIME, never from a user supplied path.
-		ext := ""
-		switch contentType {
-		case "image/png":
-			ext = ".png"
-		case "image/jpeg":
-			ext = ".jpg"
-		case "image/webp":
-			ext = ".webp"
-		case "image/gif":
-			ext = ".gif"
-		case "application/pdf":
-			ext = ".pdf"
-		case "text/plain":
-			ext = ".txt"
-		}
+		ext := assetExtensionForMIME(contentType)
 		objectKey := path.Join(purpose, digest[:2], digest+ext)
 		if policy != nil && (policy.Driver == "s3" || policy.Driver == "oss") {
 			objectKey = path.Join(policy.objectStorage().Prefix, objectKey)
@@ -294,7 +280,7 @@ func (s *AssetService) Get(ctx context.Context, owner int64, id, baseURL string)
 	if !ok {
 		return nil, ErrAssetNotFound
 	}
-	return s.withURL(a, baseURL), nil
+	return s.withURL(s.refreshObjectURL(ctx, a), baseURL), nil
 }
 func (s *AssetService) Delete(ctx context.Context, owner int64, id string) error {
 	a, err := s.Get(ctx, owner, id, "")

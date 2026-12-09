@@ -13,6 +13,8 @@ func registerAssetRoutes(r *gin.Engine, h *handler.Handlers, auth middleware.API
 	}
 	assets := r.Group("/v1/assets", gin.HandlerFunc(auth))
 	assets.POST("", h.Asset.Upload)
+	assets.POST("/direct/prepare", h.Asset.PrepareDirectUpload)
+	assets.POST("/direct/complete", h.Asset.CompleteDirectUpload)
 	assets.GET("/:id", h.Asset.Get)
 	assets.DELETE("/:id", h.Asset.Delete)
 	r.GET("/v1/donebot/media/jobs/:job_id/artifacts/:artifact_id", h.Asset.DownloadDoneBotArtifact)

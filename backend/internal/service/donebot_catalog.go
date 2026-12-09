@@ -33,6 +33,7 @@ type DoneBotCatalogResult struct {
 	GatewayContractVersion int                   `json:"gateway_contract_version"`
 	CatalogScopeID         string                `json:"catalog_scope_id"`
 	CatalogVersion         string                `json:"catalog_version"`
+	DirectAssetUpload      bool                  `json:"direct_asset_upload,omitempty"`
 	Models                 []DoneBotCatalogModel `json:"models"`
 	Defaults               map[string]string     `json:"defaults"`
 	ETag                   string                `json:"-"`
@@ -110,16 +111,26 @@ type DoneBotCatalogService struct {
 	installs   *DoneBotService
 	admin      *DoneBotAdminService
 	imageTasks *ImageTaskService
+	storage    *DoneBotStorageService
 }
 
 func NewDoneBotCatalogService(installs *DoneBotService, admin *DoneBotAdminService) *DoneBotCatalogService {
 	return &DoneBotCatalogService{installs: installs, admin: admin}
 }
 
-func ProvideDoneBotCatalogService(installs *DoneBotService, admin *DoneBotAdminService, tasks *ImageTaskService) *DoneBotCatalogService {
+func ProvideDoneBotCatalogService(installs *DoneBotService, admin *DoneBotAdminService, tasks *ImageTaskService, storage *DoneBotStorageService) *DoneBotCatalogService {
 	s := NewDoneBotCatalogService(installs, admin)
 	s.imageTasks = tasks
+	s.storage = storage
 	return s
+}
+
+func (s *DoneBotCatalogService) directAssetUploadEnabled(ctx context.Context) bool {
+	if s == nil || s.storage == nil {
+		return false
+	}
+	policy, err := s.storage.Policy(ctx, AssetPurposeUpload)
+	return err == nil && policy.Enabled && (policy.Driver == "oss" || policy.Driver == "s3")
 }
 
 func (s *DoneBotCatalogService) Models(ctx context.Context, userID int64, installationUUID string) (*DoneBotCatalogResult, error) {
@@ -173,7 +184,7 @@ func (s *DoneBotCatalogService) modelsForScope(ctx context.Context, groupID, use
 			return nil, err
 		}
 	}
-	return buildDoneBotPublicCatalog(inputs.group, userID, scope, inputs.rows, inputs.accounts, inputs.routes, inputs.capabilities)
+	return buildDoneBotPublicCatalogWithOptions(inputs.group, userID, scope, inputs.rows, inputs.accounts, inputs.routes, inputs.capabilities, s.directAssetUploadEnabled(ctx))
 }
 
 func doneBotRowsWithoutUnavailableImageTasks(inputs *doneBotCatalogInputs) ([]DoneBotModel, error) {
@@ -646,7 +657,11 @@ func doneBotReasoningFieldAllowed(iface, control, field string) bool {
 }
 
 func buildDoneBotPublicCatalog(group *Group, userID int64, installation string, rows []DoneBotModel, accounts []Account, routes []CompositeModelRoute, configured map[string]doneBotCatalogConfiguredCapabilities) (*DoneBotCatalogResult, error) {
-	result := &DoneBotCatalogResult{GatewayContractVersion: 4, Models: []DoneBotCatalogModel{}, Defaults: map[string]string{}}
+	return buildDoneBotPublicCatalogWithOptions(group, userID, installation, rows, accounts, routes, configured, false)
+}
+
+func buildDoneBotPublicCatalogWithOptions(group *Group, userID int64, installation string, rows []DoneBotModel, accounts []Account, routes []CompositeModelRoute, configured map[string]doneBotCatalogConfiguredCapabilities, directAssetUpload bool) (*DoneBotCatalogResult, error) {
+	result := &DoneBotCatalogResult{GatewayContractVersion: 4, DirectAssetUpload: directAssetUpload, Models: []DoneBotCatalogModel{}, Defaults: map[string]string{}}
 	fallbackPriorities := map[string]int{}
 	scope := sha256.Sum256([]byte(fmt.Sprintf("donebot:4:%d:%s:%d", userID, installation, group.ID)))
 	result.CatalogScopeID = "dbs_" + hex.EncodeToString(scope[:16])

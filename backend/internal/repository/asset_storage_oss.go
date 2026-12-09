@@ -3,8 +3,11 @@ package repository
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"net/http"
+	"strings"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -20,6 +23,7 @@ type OSSAssetStorage struct {
 }
 
 var _ service.AssetStorage = (*OSSAssetStorage)(nil)
+var _ service.DirectUploadAssetStorage = (*OSSAssetStorage)(nil)
 var _ service.StreamingAssetStorage = (*OSSAssetStorage)(nil)
 var _ service.AssetReader = (*OSSAssetStorage)(nil)
 var _ service.StorageConnectivityTester = (*OSSAssetStorage)(nil)
@@ -53,11 +57,88 @@ func (s *OSSAssetStorage) SaveStream(ctx context.Context, key, contentType strin
 	if err != nil {
 		return "", fmt.Errorf("OSS PutObject: %w", err)
 	}
+	return s.ObjectURL(ctx, key)
+}
+func (s *OSSAssetStorage) ObjectURL(ctx context.Context, key string) (string, error) {
 	result, err := s.download.Presign(ctx, &oss.GetObjectRequest{Bucket: oss.Ptr(s.bucket), Key: oss.Ptr(key)}, func(o *oss.PresignOptions) { o.Expires = s.expiry })
 	if err != nil {
 		return "", fmt.Errorf("OSS presign: %w", err)
 	}
 	return result.URL, nil
+}
+func (s *OSSAssetStorage) PresignPut(ctx context.Context, key, contentType, contentMD5 string, expires time.Duration) (*service.DirectUploadPresign, error) {
+	client := s.upload
+	if client == nil {
+		client = s.download
+	}
+	if client == nil {
+		return nil, fmt.Errorf("OSS asset storage is unavailable")
+	}
+	if expires <= 0 {
+		expires = 15 * time.Minute
+	}
+	req := &oss.PutObjectRequest{
+		Bucket:      oss.Ptr(s.bucket),
+		Key:         oss.Ptr(key),
+		ContentType: oss.Ptr(contentType),
+	}
+	if contentMD5 != "" {
+		req.ContentMD5 = oss.Ptr(contentMD5)
+	}
+	result, err := client.Presign(ctx, req, oss.PresignExpires(expires))
+	if err != nil {
+		return nil, fmt.Errorf("OSS presign put: %w", err)
+	}
+	return &service.DirectUploadPresign{
+		Method:  http.MethodPut,
+		URL:     result.URL,
+		Headers: normalizeDirectUploadHeaders(result.SignedHeaders, contentType, contentMD5),
+	}, nil
+}
+func (s *OSSAssetStorage) StatObject(ctx context.Context, key string) (*service.UploadedObjectMeta, error) {
+	if s == nil || s.download == nil {
+		return nil, fmt.Errorf("OSS asset storage is unavailable")
+	}
+	out, err := s.download.HeadObject(ctx, &oss.HeadObjectRequest{Bucket: oss.Ptr(s.bucket), Key: oss.Ptr(key)})
+	if err != nil {
+		var svcErr *oss.ServiceError
+		if errors.As(err, &svcErr) && svcErr.StatusCode == http.StatusNotFound {
+			return nil, service.ErrAssetNotFound
+		}
+		return nil, fmt.Errorf("OSS HeadObject: %w", err)
+	}
+	return &service.UploadedObjectMeta{
+		Size:        out.ContentLength,
+		ContentType: strings.TrimSpace(oss.ToString(out.ContentType)),
+		ETag:        strings.Trim(strings.TrimSpace(oss.ToString(out.ETag)), "\""),
+		ContentMD5:  strings.TrimSpace(oss.ToString(out.ContentMD5)),
+	}, nil
+}
+func normalizeDirectUploadHeaders(signed map[string]string, contentType, contentMD5 string) map[string]string {
+	headers := make(map[string]string, len(signed)+2)
+	hasContentType, hasContentMD5 := false, false
+	for k, v := range signed {
+		if strings.EqualFold(k, "host") || strings.EqualFold(k, "content-length") {
+			continue
+		}
+		switch {
+		case strings.EqualFold(k, "content-type"):
+			hasContentType = true
+			headers["Content-Type"] = v
+		case strings.EqualFold(k, "content-md5"):
+			hasContentMD5 = true
+			headers["Content-MD5"] = v
+		default:
+			headers[k] = v
+		}
+	}
+	if !hasContentType && contentType != "" {
+		headers["Content-Type"] = contentType
+	}
+	if !hasContentMD5 && contentMD5 != "" {
+		headers["Content-MD5"] = contentMD5
+	}
+	return headers
 }
 func (s *OSSAssetStorage) Open(ctx context.Context, key string) (io.ReadCloser, error) {
 	out, err := s.download.GetObject(ctx, &oss.GetObjectRequest{Bucket: oss.Ptr(s.bucket), Key: oss.Ptr(key)})

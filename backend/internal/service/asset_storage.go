@@ -3,12 +3,33 @@ package service
 import (
 	"context"
 	"io"
+	"time"
 )
 
 type AssetStorage interface {
 	Save(context.Context, string, string, []byte) (string, error)
 	Delete(context.Context, string) error
 	Kind() string
+}
+
+type DirectUploadPresign struct {
+	Method  string            `json:"method"`
+	URL     string            `json:"upload_url"`
+	Headers map[string]string `json:"headers,omitempty"`
+}
+
+type UploadedObjectMeta struct {
+	Size        int64
+	ContentType string
+	ETag        string
+	ContentMD5  string
+}
+
+type DirectUploadAssetStorage interface {
+	AssetStorage
+	PresignPut(ctx context.Context, key, contentType, contentMD5 string, expires time.Duration) (*DirectUploadPresign, error)
+	StatObject(ctx context.Context, key string) (*UploadedObjectMeta, error)
+	ObjectURL(ctx context.Context, key string) (string, error)
 }
 
 type StorageConnectivityTester interface {

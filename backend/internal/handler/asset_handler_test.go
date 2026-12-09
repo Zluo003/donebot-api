@@ -103,3 +103,82 @@ func TestAssetHandlerDownloadsDoneBotArtifactWithoutCredentialsOrQuery(t *testin
 	require.Equal(t, http.StatusBadRequest, response.Code)
 	require.Equal(t, 1, opener.calls, "query parameters must be rejected before opening an artifact")
 }
+
+type directAssetHandlerStub struct {
+	assetHandlerStub
+	prepareOwner int64
+	prepareIn    service.DirectUploadPrepareInput
+	prepareRes   *service.DirectUploadPrepareResult
+	prepareErr   error
+	completeTok  string
+	completeRes  *service.GatewayAsset
+	completeErr  error
+}
+
+func (s *directAssetHandlerStub) PrepareDirectUpload(_ context.Context, owner int64, in service.DirectUploadPrepareInput, _ string) (*service.DirectUploadPrepareResult, error) {
+	s.prepareOwner = owner
+	s.prepareIn = in
+	return s.prepareRes, s.prepareErr
+}
+
+func (s *directAssetHandlerStub) CompleteDirectUpload(_ context.Context, owner int64, token, _ string) (*service.GatewayAsset, error) {
+	s.owner = owner
+	s.completeTok = token
+	return s.completeRes, s.completeErr
+}
+
+func TestAssetHandlerDirectUploadPrepareAndComplete(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	stub := &directAssetHandlerStub{
+		prepareRes: &service.DirectUploadPrepareResult{
+			Mode:        "direct",
+			UploadToken: "tok_direct_1",
+			Method:      http.MethodPut,
+			UploadURL:   "https://oss.example/upload/direct/ab/file.mp4?sig=1",
+			Headers:     map[string]string{"Content-Type": "video/mp4"},
+		},
+		completeRes: &service.GatewayAsset{
+			ID:  "ast_direct_1",
+			URL: "https://oss.example/upload/direct/ab/file.mp4?sig=2",
+		},
+	}
+	h := &AssetHandler{assets: stub, cfg: &config.Config{}}
+	router := gin.New()
+	auth := func(c *gin.Context) { c.Set(string(middleware.ContextKeyAPIKey), &service.APIKey{ID: 42}); c.Next() }
+	router.POST("/v1/assets/direct/prepare", auth, h.PrepareDirectUpload)
+	router.POST("/v1/assets/direct/complete", auth, h.CompleteDirectUpload)
+
+	prepReq := httptest.NewRequest(http.MethodPost, "/v1/assets/direct/prepare", bytes.NewBufferString(`{"sha256":"aaaa","content_md5":"bbbb","size":123,"mime":"video/mp4","filename":"ref.mp4"}`))
+	prepReq.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, prepReq)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.Equal(t, int64(42), stub.prepareOwner)
+	require.Equal(t, int64(123), stub.prepareIn.Size)
+	require.Contains(t, w.Body.String(), `"mode":"direct"`)
+	require.Contains(t, w.Body.String(), `"upload_token":"tok_direct_1"`)
+
+	compReq := httptest.NewRequest(http.MethodPost, "/v1/assets/direct/complete", bytes.NewBufferString(`{"upload_token":"tok_direct_1"}`))
+	compReq.Header.Set("Content-Type", "application/json")
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, compReq)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.Equal(t, int64(42), stub.owner)
+	require.Equal(t, "tok_direct_1", stub.completeTok)
+	require.Contains(t, w.Body.String(), `"id":"ast_direct_1"`)
+
+	// Missing upload_token returns 400
+	badComp := httptest.NewRequest(http.MethodPost, "/v1/assets/direct/complete", bytes.NewBufferString(`{}`))
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, badComp)
+	require.Equal(t, http.StatusBadRequest, w.Code)
+
+	// Legacy stub without direct upload capability degrades to mode="gateway"
+	hLegacy := &AssetHandler{assets: &assetHandlerStub{}, cfg: &config.Config{}}
+	rLegacy := gin.New()
+	rLegacy.POST("/v1/assets/direct/prepare", auth, hLegacy.PrepareDirectUpload)
+	w = httptest.NewRecorder()
+	rLegacy.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/v1/assets/direct/prepare", bytes.NewBufferString(`{}`)))
+	require.Equal(t, http.StatusOK, w.Code)
+	require.Contains(t, w.Body.String(), `"mode":"gateway"`)
+}

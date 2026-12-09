@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"mime"
@@ -19,6 +20,11 @@ type assetHandlerService interface {
 	Get(context.Context, int64, string, string) (*service.GatewayAsset, error)
 	Delete(context.Context, int64, string) error
 	Download(context.Context, string, string) (*service.GatewayAsset, io.ReadCloser, error)
+}
+
+type directUploadAssetHandlerService interface {
+	PrepareDirectUpload(context.Context, int64, service.DirectUploadPrepareInput, string) (*service.DirectUploadPrepareResult, error)
+	CompleteDirectUpload(context.Context, int64, string, string) (*service.GatewayAsset, error)
 }
 
 type doneBotMediaArtifactOpener interface {
@@ -134,6 +140,59 @@ func (h *AssetHandler) Upload(c *gin.Context) {
 		return
 	}
 	result, err := h.assets.Upload(c.Request.Context(), owner, filename, contentType, data, h.baseURL(c))
+	if err != nil {
+		assetError(c, err)
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	c.JSON(http.StatusOK, result)
+}
+func (h *AssetHandler) PrepareDirectUpload(c *gin.Context) {
+	owner, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	direct, ok := h.assets.(directUploadAssetHandlerService)
+	if !ok {
+		c.Header("Cache-Control", "no-store")
+		c.JSON(http.StatusOK, service.DirectUploadPrepareResult{Mode: "gateway"})
+		return
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 16<<10)
+	var in service.DirectUploadPrepareInput
+	dec := json.NewDecoder(c.Request.Body)
+	if err := dec.Decode(&in); err != nil {
+		assetError(c, infraerrors.BadRequest("ASSET_INVALID_UPLOAD", "invalid direct upload request"))
+		return
+	}
+	result, err := direct.PrepareDirectUpload(c.Request.Context(), owner, in, h.baseURL(c))
+	if err != nil {
+		assetError(c, err)
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	c.JSON(http.StatusOK, result)
+}
+func (h *AssetHandler) CompleteDirectUpload(c *gin.Context) {
+	owner, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	direct, ok := h.assets.(directUploadAssetHandlerService)
+	if !ok {
+		assetError(c, service.ErrAssetStorageUnavailable)
+		return
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 16<<10)
+	var in struct {
+		UploadToken string `json:"upload_token"`
+	}
+	dec := json.NewDecoder(c.Request.Body)
+	if err := dec.Decode(&in); err != nil || in.UploadToken == "" {
+		assetError(c, infraerrors.BadRequest("ASSET_INVALID_UPLOAD", "upload_token is required"))
+		return
+	}
+	result, err := direct.CompleteDirectUpload(c.Request.Context(), owner, in.UploadToken, h.baseURL(c))
 	if err != nil {
 		assetError(c, err)
 		return
